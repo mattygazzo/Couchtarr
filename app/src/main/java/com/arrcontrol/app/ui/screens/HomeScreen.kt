@@ -43,42 +43,48 @@ import java.time.LocalTime
 
 private data class Counts(
     val movies: Int?, val moviesMissing: Int?, val series: Int?, val epMissing: Int?,
-    val indexers: Int?, val indexersFailing: Int?, val pending: Int?,
+    val indexers: Int?, val indexersFailing: Int?,
 )
+
+private data class HomeLib(val counts: Counts, val disk: DiskInfo?, val upcoming: List<CalendarItem>)
+
+/**
+ * Library summary for Home. [fresh] = false reads only the local cache (instant, no network);
+ * true asks the servers, but reuses anything fetched in the last minute.
+ */
+private suspend fun loadHome(svc: Services, fresh: Boolean): HomeLib? = coroutineScope {
+    // a server that doesn't answer keeps showing its last known data
+    suspend fun <T : Any> KeyedApi.Cached<T>.read(): T? =
+        (if (fresh) runCatching { fresh(60_000) }.getOrNull() else null) ?: runCatching { stale() }.getOrNull()
+    val start = LocalDate.now().toString(); val end = LocalDate.now().plusDays(8).toString()
+    val m = async { svc.radarr?.movies?.read()?.size }
+    val mm = async { svc.radarr?.missing?.read() }
+    val s = async { svc.sonarr?.series?.read()?.size }
+    val sm = async { svc.sonarr?.missing?.read() }
+    val p = async { if (fresh) runCatching { svc.prowlarr?.health() }.getOrNull() else null }
+    val d = async { (svc.radarr?.disks?.read() ?: svc.sonarr?.disks?.read())?.maxByOrNull { it.total } }
+    val ua = async { svc.sonarr?.calendar(start, end)?.read().orEmpty() }
+    val ub = async { svc.radarr?.calendar(start, end)?.read().orEmpty() }
+    val ph = p.await()
+    val counts = Counts(m.await(), mm.await(), s.await(), sm.await(), ph?.enabled, ph?.failing)
+    val up = (ua.await() + ub.await()).sortedBy { it.dateUtc ?: "9" }.take(20)
+    val disk = d.await()
+    if (!fresh && counts.movies == null && counts.series == null && disk == null && up.isEmpty()) null
+    else HomeLib(counts, disk, up)
+}
 
 @Composable
 fun HomeScreen(vm: AppViewModel, nav: NavController) {
     val svc = vm.services
     val anyConfigured = ServiceType.entries.any { vm.settings.of(it).configured }
-    val statuses = rememberLoader(svc, intervalMs = 30_000) { svc.checkAll() }
+    val statuses = rememberLoader(svc, intervalMs = 60_000) { svc.checkAll() }
     val qb = rememberLoader(svc, vm.refreshMs, intervalMs = vm.refreshMs) { svc.qbit?.mainData() }
     val speedHistory = remember(svc) { mutableStateListOf<Long>() }
     LaunchedEffect(qb.data) {
         qb.data?.let { speedHistory.add(it.dl); if (speedHistory.size > 40) speedHistory.removeAt(0) }
     }
-    val disk = rememberLoader(svc) {
-        (runCatching { svc.radarr?.disks() }.getOrNull() ?: svc.sonarr?.disks())?.maxByOrNull { it.total }
-    }
-    val upcoming = rememberLoader(svc) {
-        val start = LocalDate.now().toString(); val end = LocalDate.now().plusDays(8).toString()
-        coroutineScope {
-            val a = async { runCatching { svc.sonarr?.calendar(start, end) }.getOrNull().orEmpty() }
-            val b = async { runCatching { svc.radarr?.calendar(start, end) }.getOrNull().orEmpty() }
-            (a.await() + b.await()).sortedBy { it.dateUtc ?: "9" }.take(20)
-        }
-    }
-    val counts = rememberLoader(svc, intervalMs = 60_000) {
-        coroutineScope {
-            val m = async { runCatching { svc.radarr?.movies()?.size }.getOrNull() }
-            val mm = async { runCatching { svc.radarr?.missingCount() }.getOrNull() }
-            val s = async { runCatching { svc.sonarr?.series()?.size }.getOrNull() }
-            val sm = async { runCatching { svc.sonarr?.missingCount() }.getOrNull() }
-            val p = async { runCatching { svc.prowlarr?.stats() }.getOrNull() }
-            val r = async { runCatching { svc.seerr?.pendingCount() }.getOrNull() }
-            val ps = p.await()
-            Counts(m.await(), mm.await(), s.await(), sm.await(), ps?.indexers?.count { it.enabled }, ps?.indexers?.count { it.failing && it.enabled }, r.await())
-        }
-    }
+    // one load when Home is shown: cached data first, then the servers
+    val lib = rememberLoader(svc, cached = { loadHome(svc, fresh = false) }) { loadHome(svc, fresh = true) }
 
     val ctx = androidx.compose.ui.platform.LocalContext.current
     LaunchedEffect(qb.data) {
@@ -87,7 +93,7 @@ fun HomeScreen(vm: AppViewModel, nav: NavController) {
             com.arrcontrol.app.Widgets.push(ctx, d, null)
         }
     }
-    LaunchedEffect(upcoming.data) { upcoming.data?.let { com.arrcontrol.app.Widgets.push(ctx, null, it) } }
+    LaunchedEffect(lib.data) { lib.data?.let { com.arrcontrol.app.Widgets.push(ctx, null, it.upcoming) } }
 
     val st = statuses.data.orEmpty()
     val configured = st.count { it.configured }
@@ -104,7 +110,7 @@ fun HomeScreen(vm: AppViewModel, nav: NavController) {
             Row(Modifier.fillMaxWidth().statusBarsPadding().padding(top = 12.dp), verticalAlignment = Alignment.CenterVertically) {
                 Column(Modifier.weight(1f)) {
                     Text(greeting, style = T.small.copy(fontSize = 13.sp))
-                    Text("Arr Control", style = T.h1)
+                    Text("Couchtarr", style = T.h1)
                 }
                 if (configured > 0) {
                     val ok = online == configured
@@ -130,8 +136,6 @@ fun HomeScreen(vm: AppViewModel, nav: NavController) {
                 }
             }
         }
-
-        if (anyConfigured) item { HomeExtras(nav) }
 
         val q = qb.data
         if (q != null) {
@@ -172,8 +176,8 @@ fun HomeScreen(vm: AppViewModel, nav: NavController) {
         if (configured > 0) item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Services", style = T.h2)
-                val c = counts.data
-                val d = disk.data
+                val c = lib.data?.counts
+                val d = lib.data?.disk
                 val tiles: List<@Composable (Modifier) -> Unit> =
                     st.filter { it.configured }.map { s ->
                         @Composable { m: Modifier -> ServiceTile(s, detail(s.type, c, q), m) { nav.navigate(routeFor(s.type)) } }
@@ -187,7 +191,7 @@ fun HomeScreen(vm: AppViewModel, nav: NavController) {
             }
         }
 
-        val up = upcoming.data.orEmpty()
+        val up = lib.data?.upcoming.orEmpty()
         if (up.isNotEmpty()) item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
                 Text("Coming up", style = T.h2)

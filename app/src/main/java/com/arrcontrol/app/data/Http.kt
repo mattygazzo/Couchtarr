@@ -1,6 +1,7 @@
 package com.arrcontrol.app.data
 
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.json.*
 import okhttp3.FormBody
@@ -96,7 +97,9 @@ abstract class KeyedApi(protected val cfg: ServiceConfig, private val prefix: St
     protected suspend fun delete(path: String): JsonElement =
         exec(Request.Builder().url(url(path)).delete())
 
-    private suspend fun exec(b: Request.Builder, long: Boolean = false): JsonElement = withContext(Dispatchers.IO) {
+    private suspend fun exec(b: Request.Builder, long: Boolean = false): JsonElement = parse(execText(b, long))
+
+    private suspend fun execText(b: Request.Builder, long: Boolean = false): String = withContext(Dispatchers.IO) {
         val req = b.header("X-Api-Key", cfg.apiKey).header("Accept", "application/json").build()
         (if (long) longClient else client).newCall(req).execute().use { resp ->
             val txt = resp.body?.string().orEmpty()
@@ -109,12 +112,45 @@ abstract class KeyedApi(protected val cfg: ServiceConfig, private val prefix: St
                     }
                 )
             }
-            if (txt.isBlank()) JsonNull
-            else runCatching { JsonFmt.parseToJsonElement(txt) }.getOrElse {
-                throw ApiException("${cfg.type.label}: invalid response (is this really ${cfg.type.label}?)")
-            }
+            txt
         }
     }
+
+    private fun parse(txt: String): JsonElement =
+        if (txt.isBlank()) JsonNull
+        else runCatching { JsonFmt.parseToJsonElement(txt) }.getOrElse {
+            throw ApiException("${cfg.type.label}: invalid response (is this really ${cfg.type.label}?)")
+        }
+
+    /**
+     * A GET whose result is kept in [LibraryCache]: [fresh] asks the server (unless the
+     * in-memory copy is younger than maxAgeMs), [stale] returns the last copy without network.
+     */
+    inner class Cached<T : Any>(private val path: String, private val parser: (JsonElement) -> T) {
+        private val key = "${cfg.type.name}|${cfg.base}$prefix$path"
+
+        suspend fun fresh(maxAgeMs: Long = 0): T {
+            if (maxAgeMs > 0) LibraryCache.get<T>(key, maxAgeMs)?.let { return it }
+            val txt = execText(Request.Builder().url(url(path)).get())
+            val v = withContext(Dispatchers.Default) { parser(parse(txt)) }
+            LibraryCache.put(key, v)
+            withContext(Dispatchers.IO) { LibraryCache.writeRaw(key, txt) }
+            return v
+        }
+
+        /** Keep the copy for display, but make the next [fresh] go to the server. */
+        fun invalidate() { LibraryCache.get<T>(key)?.let { LibraryCache.put(key, it, time = 0) } }
+
+        suspend fun stale(): T? {
+            LibraryCache.get<T>(key)?.let { return it }
+            val txt = withContext(Dispatchers.IO) { LibraryCache.readRaw(key) } ?: return null
+            return runCatching { withContext(Dispatchers.Default) { parser(JsonFmt.parseToJsonElement(txt)) } }.getOrNull()
+                // time 0: a copy from disk is never "fresh enough" to skip the network
+                ?.also { LibraryCache.put(key, it, time = 0) }
+        }
+    }
+
+    protected fun <T : Any> cached(path: String, parser: (JsonElement) -> T) = Cached(path, parser)
 
     private fun extractMessage(txt: String): String = runCatching {
         val e = JsonFmt.parseToJsonElement(txt)
@@ -126,10 +162,14 @@ abstract class KeyedApi(protected val cfg: ServiceConfig, private val prefix: St
 class QbitApi(private val cfg: ServiceConfig) {
     private val client = Http.client(cfg)
     @Volatile private var sid: String? = null
+    private val loginLock = kotlinx.coroutines.sync.Mutex()
 
     private fun req(path: String) = Request.Builder().url(cfg.base + path)
         .header("Referer", cfg.base + "/")
         .header("Origin", cfg.base)
+
+    /** One login at a time: parallel calls at startup would each open their own session. */
+    private suspend fun ensureLogin() = loginLock.withLock { if (sid == null) login() }
 
     private suspend fun login() = withContext(Dispatchers.IO) {
         val body = FormBody.Builder().add("username", cfg.user).add("password", cfg.pass).build()
@@ -145,7 +185,7 @@ class QbitApi(private val cfg: ServiceConfig) {
     }
 
     private suspend fun call(path: String, form: Map<String, String>? = null, retry: Boolean = true): Pair<Int, String> {
-        if (sid == null) login()
+        if (sid == null) ensureLogin()
         val res = withContext(Dispatchers.IO) {
             val b = req(path)
             sid?.takeIf { it.isNotEmpty() }?.let { b.header("Cookie", it) }

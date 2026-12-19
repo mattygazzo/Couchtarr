@@ -80,6 +80,7 @@ fun SettingsScreen(vm: AppViewModel, nav: NavController) {
             val txt = ctx.contentResolver.openInputStream(uri)!!.use { it.readBytes().decodeToString() }
             val parsed = vm.store.fromJson(txt)
             vm.update { parsed }
+            LibraryCache.clear()
         }.onSuccess { toast("Configuration imported") }.onFailure { toast("Invalid file") }
     }
 
@@ -94,7 +95,7 @@ fun SettingsScreen(vm: AppViewModel, nav: NavController) {
                     verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(14.dp),
                 ) {
                     Box(Modifier.size(40.dp).clip(RoundedCornerShape(12.dp)).background(C.InfoBg), contentAlignment = Alignment.Center) {
-                        Icon(Icons.Rounded.Wifi, null, tint = C.Accent, modifier = Modifier.size(20.dp))
+                        Icon(AppIcons.Wifi, null, tint = C.Accent, modifier = Modifier.size(20.dp))
                     }
                     Column {
                         Text("Detect services on the network", style = T.bodyStrong)
@@ -106,7 +107,6 @@ fun SettingsScreen(vm: AppViewModel, nav: NavController) {
         items(ServiceType.entries, key = { it.name }) { t ->
             ServiceCard(vm, vm.settings.of(t), open == t, { open = if (open == t) null else t })
         }
-        item { TvCard(vm) }
         item {
             Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 8.dp)) {
                 Text("App", style = T.h3)
@@ -141,8 +141,8 @@ fun SettingsScreen(vm: AppViewModel, nav: NavController) {
                     ToggleRow("Fingerprint unlock", "Asks for your fingerprint when the app opens", s.biometric) { v -> vm.update { it.copy(biometric = v) } }
                 }
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                    SecondaryButton("Export config", { exporter.launch("arrcontrol-config.json") }, Modifier.weight(1f), icon = Icons.Rounded.Upload, height = 46.dp)
-                    SecondaryButton("Import config", { importer.launch(arrayOf("application/json", "*/*")) }, Modifier.weight(1f), icon = Icons.Rounded.FileOpen, height = 46.dp)
+                    SecondaryButton("Export config", { exporter.launch("arrcontrol-config.json") }, Modifier.weight(1f), icon = AppIcons.Upload, height = 46.dp)
+                    SecondaryButton("Import config", { importer.launch(arrayOf("application/json", "*/*")) }, Modifier.weight(1f), icon = AppIcons.FileOpen, height = 46.dp)
                 }
                 Text("Credentials are encrypted on the device (Android Keystore). The exported file contains the API keys in plain text: keep it safe.", style = T.tiny.copy(color = C.Dim))
             }
@@ -151,9 +151,9 @@ fun SettingsScreen(vm: AppViewModel, nav: NavController) {
             val ctx = androidx.compose.ui.platform.LocalContext.current
             val version = remember { runCatching { ctx.packageManager.getPackageInfo(ctx.packageName, 0).versionName }.getOrNull() ?: "" }
             Column(Modifier.fillMaxWidth().padding(vertical = 8.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
-                Text("Arr Control $version · MIT License", style = T.tiny.copy(color = C.Dim))
+                Text("Couchtarr $version · MIT License", style = T.tiny.copy(color = C.Dim))
                 Text("Movie and series data and images provided by TMDB via Seerr. This product uses the TMDB API but is not endorsed or certified by TMDB.", style = T.tiny.copy(color = C.Dim))
-                Text("Unofficial app, not affiliated with Radarr, Sonarr, Prowlarr, qBittorrent, Seerr or LG.", style = T.tiny.copy(color = C.Dim))
+                Text("Unofficial app, not affiliated with Radarr, Sonarr, Prowlarr, qBittorrent, or Seerr.", style = T.tiny.copy(color = C.Dim))
             }
         }
     }
@@ -209,7 +209,7 @@ private fun Field(label: String, value: String, onChange: (String) -> Unit, secr
         visualTransformation = if (secret && !reveal) PasswordVisualTransformation() else VisualTransformation.None,
         keyboardOptions = KeyboardOptions(keyboardType = if (secret) KeyboardType.Password else keyboard, autoCorrectEnabled = false),
         trailingIcon = if (secret) ({
-            IconButton({ reveal = !reveal }) { Icon(if (reveal) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility, "Show", tint = C.Muted) }
+            IconButton({ reveal = !reveal }) { Icon(if (reveal) AppIcons.VisibilityOff else AppIcons.Visibility, "Show", tint = C.Muted) }
         }) else null,
         shape = RoundedCornerShape(12.dp),
         colors = OutlinedTextFieldDefaults.colors(
@@ -246,7 +246,7 @@ private fun ServiceCard(vm: AppViewModel, saved: ServiceConfig, expanded: Boolea
                 Text(when { saved.configured -> saved.base; saved.base.isNotBlank() -> "${saved.base} · API key missing"; else -> "Not set up" }, style = T.small, maxLines = 1)
             }
             Dot(when { result?.ok == true -> C.Ok; result != null -> C.Err; saved.configured -> C.Muted; else -> C.Border2 }, 9.dp)
-            Icon(Icons.Rounded.ExpandMore, null, tint = C.Muted, modifier = Modifier.rotate(if (expanded) 180f else 0f))
+            Icon(Icons.Rounded.KeyboardArrowDown, null, tint = C.Muted, modifier = Modifier.rotate(if (expanded) 180f else 0f))
         }
         if (expanded) {
             HorizontalDivider(color = C.Divider)
@@ -282,7 +282,7 @@ private fun ServiceCard(vm: AppViewModel, saved: ServiceConfig, expanded: Boolea
                         toast("${t.label} saved")
                     }, Modifier.height(44.dp), enabled = dirty, color = C.Ok, fg = Color(0xFF06140D))
                     if (saved.configured) IconBtn(Icons.Rounded.Delete, "Remove", {
-                        vm.update { it.with(ServiceConfig(t)) }; result = null; toast("${t.label} removed")
+                        vm.update { it.with(ServiceConfig(t)) }; LibraryCache.clear(); result = null; toast("${t.label} removed")
                     }, bg = C.Surface2, tint = C.Err, shapeRadius = 12.dp)
                 }
                 result?.let { r ->
@@ -292,59 +292,6 @@ private fun ServiceCard(vm: AppViewModel, saved: ServiceConfig, expanded: Boolea
                     )
                 }
             }
-        }
-    }
-}
-
-@Composable
-private fun TvCard(vm: AppViewModel) {
-    val s = vm.settings
-    var host by remember(s.tvHost) { mutableStateOf(s.tvHost) }
-    var mac by remember(s.tvMac) { mutableStateOf(s.tvMac) }
-    var busy by remember { mutableStateOf<String?>(null) }
-    val scope = rememberCoroutineScope()
-    val toast = LocalToast.current
-    Column(verticalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.padding(top = 8.dp)) {
-        Text("Living room TV", style = T.h3)
-        Panel(Modifier.fillMaxWidth(), gap = 12.dp) {
-            Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                Box(Modifier.size(36.dp).clip(RoundedCornerShape(10.dp)).background(C.InfoBg), contentAlignment = Alignment.Center) {
-                    Icon(Icons.Rounded.Tv, null, tint = C.Accent, modifier = Modifier.size(20.dp))
-                }
-                Column(Modifier.weight(1f)) {
-                    Text("LG webOS · \"Watch on TV\"", style = T.bodyStrong)
-                    Text(
-                        when { !s.tvConfigured -> "Not set up"; s.tvKey.isBlank() -> "${s.tvHost} · not paired yet"; else -> "${s.tvHost} · paired" },
-                        style = T.small,
-                    )
-                }
-                Dot(when { s.tvKey.isNotBlank() -> C.Ok; s.tvConfigured -> C.Warn; else -> C.Border2 }, 9.dp)
-            }
-            Field("TV IP address", host, { host = it.trim() }, keyboard = KeyboardType.Uri)
-            Field("MAC address (to turn it on)", mac, { mac = it.trim() }, keyboard = KeyboardType.Uri)
-            Text("App to open", style = T.small)
-            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                listOf("auto" to "Automatic", "plex" to "Plex", "jellyfin" to "Jellyfin").forEach { (k, l) ->
-                    Chip(l, s.tvApp == k) { vm.update { it.copy(tvApp = k) } }
-                }
-            }
-            Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
-                PrimaryButton(busy ?: if (s.tvKey.isBlank()) "Save and pair" else "Save and test", {
-                    vm.update { it.copy(tvHost = host, tvMac = mac, tvKey = if (host != s.tvHost) "" else it.tvKey) }
-                    val key = if (host != s.tvHost) null else s.tvKey.ifBlank { null }
-                    busy = if (key == null) "Accept on the TV…" else "Connecting…"
-                    scope.launch {
-                        runCatching {
-                            LgTv.session(host, key, { k -> vm.update { it.copy(tvKey = k) } }) { toast("Arr Control connected") }
-                        }.onSuccess { toast("TV paired") }.onFailure { toast(friendlyError(it)) }
-                        busy = null
-                    }
-                }, Modifier.weight(1f).height(44.dp), enabled = busy == null && host.isNotBlank())
-                if (s.tvConfigured) IconBtn(Icons.Rounded.Delete, "Remove", {
-                    vm.update { it.copy(tvHost = "", tvMac = "", tvKey = "") }; toast("TV removed")
-                }, bg = C.Surface2, tint = C.Err, shapeRadius = 12.dp)
-            }
-            Text("The first time, a prompt appears on the TV that you need to accept. To turn the TV on from your phone, enable on the TV: Settings › General › Devices › \"Turn On via Wi-Fi\".", style = T.tiny.copy(color = C.Dim))
         }
     }
 }

@@ -60,9 +60,6 @@ data class LookupResult(
 data class DiscoverItem(
     val tmdbId: Int, val tv: Boolean, val title: String, val year: Int, val poster: String?, val backdrop: String?,
     val rating: Double?, val overview: String,
-    val popularity: Double = 0.0,
-    /** Credit role (person pages). */
-    val role: String? = null,
     /** Seerr media status (2 pending … 6 blacklisted), null = not requested. */
     val status: Int?,
     /** Radarr/Sonarr id, when Seerr knows it. */
@@ -73,25 +70,12 @@ data class DiscoverPage(val items: List<DiscoverItem>, val totalPages: Int)
 data class WatchProvider(val id: Int, val name: String, val logo: String?)
 data class CastMember(val id: Int, val name: String, val role: String?, val photo: String?)
 data class SeasonEntry(val number: Int, val name: String, val episodes: Int, val year: String?, val status: Int?)
-data class CollectionRef(val id: Int, val name: String, val poster: String?, val backdrop: String?)
-data class Genre(val id: Int, val name: String, val backdrop: String?)
-data class PersonHit(val id: Int, val name: String, val photo: String?, val knownFor: String?)
-
-data class PersonDetail(
-    val id: Int, val name: String, val bio: String, val birthday: String?, val deathday: String?, val place: String?,
-    val department: String?, val photo: String?, val cast: List<DiscoverItem>, val crew: List<DiscoverItem>,
-)
-
-data class CollectionDetail(val id: Int, val name: String, val overview: String, val poster: String?, val backdrop: String?, val parts: List<DiscoverItem>)
-
-data class SearchAll(val items: List<DiscoverItem>, val people: List<PersonHit>)
 
 data class SeerrDetail(
     val item: DiscoverItem, val tagline: String?, val genres: List<String>, val runtime: Int?, val seasons: Int?,
     val network: String?, val releaseDate: String?, val cast: List<CastMember>, val trailer: String?,
     val providers: List<WatchProvider>,
     val directors: List<CastMember> = emptyList(),
-    val collection: CollectionRef? = null,
     val seasonList: List<SeasonEntry> = emptyList(),
     /** Plex / Jellyfin link of the available title. */
     val mediaUrl: String? = null,
@@ -123,22 +107,11 @@ data class QbitData(
     val torrents: List<Torrent>,
 )
 
-data class Indexer(
-    val id: Int, val name: String, val enabled: Boolean, val protocol: String, val privacy: String,
-    val avgMs: Int?, val queries: Int, val grabs: Int, val failures: Int, val failing: Boolean,
-)
-
-data class IndexerStats(val indexers: List<Indexer>, val queries: Int, val grabs: Int, val failures: Int)
+data class IndexerHealth(val enabled: Int, val failing: Int)
 
 data class SearchResult(
     val guid: String, val title: String, val size: Long, val indexer: String, val indexerId: Int,
     val seeders: Int?, val leechers: Int?, val publishDate: String?, val categories: String,
-)
-
-data class MediaRequest(
-    val id: Int, val status: Int, val type: String, val tmdbId: Int, val requestedBy: String,
-    val createdAt: String?, val mediaStatus: Int, val title: String, val poster: String?, val year: String?,
-    val seasons: String?,
 )
 
 data class ServiceStatus(

@@ -1,13 +1,8 @@
-@file:OptIn(androidx.compose.animation.ExperimentalSharedTransitionApi::class)
-
 package com.arrcontrol.app.ui
 
 import android.app.Application
-import androidx.compose.animation.AnimatedVisibilityScope
-import androidx.compose.animation.ExperimentalSharedTransitionApi
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.ExitTransition
-import androidx.compose.animation.SharedTransitionLayout
 import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -64,11 +59,8 @@ object Routes {
     const val HOME = "home"; const val MOVIES = "movies"; const val SERIES = "series"
     const val DOWNLOADS = "downloads"; const val SETTINGS = "settings"
     const val INDEXERS = "indexers"; const val DISCOVER = "discover"
-    const val TONIGHT = "tonight"; const val STATS = "stats"
     const val SHARE_PATTERN = "share?text={text}"
     fun share(text: String) = "share?text=${android.net.Uri.encode(text)}"
-    fun discoverPerson(id: Int) = "dperson/$id"
-    fun discoverCollection(id: Int) = "dcoll/$id"
     fun discoverSearch(q: String) = "dsearch?q=${android.net.Uri.encode(q)}"
     fun movie(id: Int) = "movie/$id"
     fun show(id: Int) = "show/$id"
@@ -76,19 +68,18 @@ object Routes {
     fun releasesEpisode(id: Int) = "rel/episode/$id/0"
     fun releasesSeason(seriesId: Int, season: Int) = "rel/season/$seriesId/$season"
     fun discoverList(key: String) = "dlist/${android.net.Uri.encode(key)}"
-    fun discoverItem(tv: Boolean, id: Int, from: String? = null) =
-        "ditem/${if (tv) "tv" else "movie"}/$id" + (from?.let { "?from=${android.net.Uri.encode(it)}" } ?: "")
+    fun discoverItem(tv: Boolean, id: Int) = "ditem/${if (tv) "tv" else "movie"}/$id"
     fun add(kind: String, term: String) = "add/$kind?term=${android.net.Uri.encode(term)}"
 }
 
 private data class Tab(val route: String, val label: String, val icon: ImageVector, val matches: Set<String>)
 
 private val tabs = listOf(
-    Tab(Routes.HOME, "Home", Icons.Rounded.Home, setOf("home", "settings", "indexers", "tonight", "stats")),
-    Tab(Routes.DISCOVER, "Discover", Icons.Rounded.Explore, setOf("discover", "dlist/{key}", "ditem/{type}/{id}?from={from}", "dperson/{id}", "dcoll/{id}", "dsearch?q={q}", Routes.SHARE_PATTERN)),
-    Tab(Routes.MOVIES, "Movies", Icons.Rounded.Movie, setOf("movies", "movie/{id}", "add/{kind}?term={term}")),
-    Tab(Routes.SERIES, "Series", Icons.Rounded.Tv, setOf("series", "show/{id}")),
-    Tab(Routes.DOWNLOADS, "Downloads", Icons.Rounded.Download, setOf("downloads")),
+    Tab(Routes.HOME, "Home", Icons.Rounded.Home, setOf("home", "settings", "indexers")),
+    Tab(Routes.DISCOVER, "Discover", AppIcons.Explore, setOf("discover", "dlist/{key}", "ditem/{type}/{id}", "dsearch?q={q}", Routes.SHARE_PATTERN)),
+    Tab(Routes.MOVIES, "Movies", AppIcons.Movie, setOf("movies", "movie/{id}", "add/{kind}?term={term}")),
+    Tab(Routes.SERIES, "Series", AppIcons.Tv, setOf("series", "show/{id}")),
+    Tab(Routes.DOWNLOADS, "Downloads", AppIcons.Download, setOf("downloads")),
 )
 
 @Composable
@@ -116,43 +107,31 @@ fun ArrApp(vm: AppViewModel) {
             contentWindowInsets = WindowInsets(0, 0, 0, 0),
         ) { pad ->
             Box(Modifier.fillMaxSize()) {
-            SharedTransitionLayout(Modifier.fillMaxSize()) {
-            CompositionLocalProvider(LocalSharedScope provides this) {
             NavHost(
                 nav, startDestination = Routes.HOME, modifier = Modifier.padding(pad).fillMaxSize().background(C.Bg),
-                // no animation when switching between bottom-bar sections;
-                // the fade is kept only for detail screens (needed by the poster → detail transition)
-                enterTransition = { if (isTabSwitch(initialState.destination.route, targetState.destination.route)) EnterTransition.None else fadeIn(tween(700)) },
-                exitTransition = { if (isTabSwitch(initialState.destination.route, targetState.destination.route)) ExitTransition.None else fadeOut(tween(700)) },
-                popEnterTransition = { if (isTabSwitch(initialState.destination.route, targetState.destination.route)) EnterTransition.None else fadeIn(tween(700)) },
-                popExitTransition = { if (isTabSwitch(initialState.destination.route, targetState.destination.route)) ExitTransition.None else fadeOut(tween(700)) },
+                // no animation between bottom-bar sections, a short fade for detail screens
+                enterTransition = { if (isTabSwitch(initialState.destination.route, targetState.destination.route)) EnterTransition.None else fadeIn(tween(FADE_MS)) },
+                exitTransition = { if (isTabSwitch(initialState.destination.route, targetState.destination.route)) ExitTransition.None else fadeOut(tween(FADE_MS)) },
+                popEnterTransition = { if (isTabSwitch(initialState.destination.route, targetState.destination.route)) EnterTransition.None else fadeIn(tween(FADE_MS)) },
+                popExitTransition = { if (isTabSwitch(initialState.destination.route, targetState.destination.route)) ExitTransition.None else fadeOut(tween(FADE_MS)) },
             ) {
                 composable(Routes.HOME) { HomeScreen(vm, nav) }
-                composable(Routes.DISCOVER) { Shared(this) { DiscoverScreen(vm, nav) } }
+                composable(Routes.DISCOVER) { DiscoverScreen(vm, nav) }
                 composable("dlist/{key}", listOf(navArgument("key") { type = NavType.StringType })) {
-                    Shared(this) { DiscoverListScreen(vm, nav, it.arguments!!.getString("key")!!) }
+                    DiscoverListScreen(vm, nav, it.arguments!!.getString("key")!!)
                 }
                 composable(
-                    "ditem/{type}/{id}?from={from}",
-                    listOf(navArgument("type") { type = NavType.StringType }, navArgument("id") { type = NavType.IntType },
-                        navArgument("from") { type = NavType.StringType; nullable = true; defaultValue = null }),
+                    "ditem/{type}/{id}",
+                    listOf(navArgument("type") { type = NavType.StringType }, navArgument("id") { type = NavType.IntType }),
                 ) {
-                    Shared(this) { DiscoverDetailScreen(vm, nav, it.arguments!!.getString("type") == "tv", it.arguments!!.getInt("id"), it.arguments!!.getString("from")) }
-                }
-                composable("dperson/{id}", listOf(navArgument("id") { type = NavType.IntType })) {
-                    Shared(this) { PersonScreen(vm, nav, it.arguments!!.getInt("id")) }
-                }
-                composable("dcoll/{id}", listOf(navArgument("id") { type = NavType.IntType })) {
-                    Shared(this) { CollectionScreen(vm, nav, it.arguments!!.getInt("id")) }
+                    DiscoverDetailScreen(vm, nav, it.arguments!!.getString("type") == "tv", it.arguments!!.getInt("id"))
                 }
                 composable("dsearch?q={q}", listOf(navArgument("q") { type = NavType.StringType; defaultValue = "" })) {
-                    Shared(this) { DiscoverSearchScreen(vm, nav, it.arguments!!.getString("q").orEmpty()) }
+                    DiscoverSearchScreen(vm, nav, it.arguments!!.getString("q").orEmpty())
                 }
                 composable(Routes.SHARE_PATTERN, listOf(navArgument("text") { type = NavType.StringType; defaultValue = "" })) {
                     ShareScreen(vm, nav, it.arguments!!.getString("text").orEmpty())
                 }
-                composable(Routes.TONIGHT) { TonightScreen(vm, nav) }
-                composable(Routes.STATS) { StatsScreen(vm, nav) }
                 composable(Routes.MOVIES) { MoviesScreen(vm, nav) }
                 composable("movie/{id}", listOf(navArgument("id") { type = NavType.IntType })) {
                     MovieDetailScreen(vm, nav, it.arguments!!.getInt("id"))
@@ -169,7 +148,7 @@ fun ArrApp(vm: AppViewModel) {
                     SeriesDetailScreen(vm, nav, it.arguments!!.getInt("id"))
                 }
                 composable(Routes.DOWNLOADS) { DownloadsScreen(vm, nav) }
-                composable(Routes.INDEXERS) { IndexersScreen(vm, nav) }
+                composable(Routes.INDEXERS) { IndexerSearchScreen(vm, nav) }
                 composable(Routes.SETTINGS) { SettingsScreen(vm, nav) }
                 composable(
                     "add/{kind}?term={term}",
@@ -177,8 +156,6 @@ fun ArrApp(vm: AppViewModel) {
                 ) {
                     AddScreen(vm, nav, it.arguments!!.getString("kind")!!, it.arguments!!.getString("term").orEmpty())
                 }
-            }
-            }
             }
             Box(
                 Modifier.fillMaxWidth().windowInsetsTopHeight(WindowInsets.statusBars)
@@ -189,15 +166,11 @@ fun ArrApp(vm: AppViewModel) {
     }
 }
 
+private const val FADE_MS = 180
+
 private fun isTabSwitch(from: String?, to: String?): Boolean {
     val roots = tabs.map { it.route }
     return from in roots && to in roots
-}
-
-@OptIn(ExperimentalSharedTransitionApi::class)
-@Composable
-private fun Shared(scope: AnimatedVisibilityScope, content: @Composable () -> Unit) {
-    CompositionLocalProvider(LocalNavAnimScope provides scope, content = content)
 }
 
 @Composable

@@ -44,7 +44,8 @@ private fun statusLabel(s: String) = when (s) {
 @Composable
 fun SeriesScreen(vm: AppViewModel, nav: NavController) {
     val api = vm.services.sonarr ?: return NotConfiguredScreen("TV Series", ServiceType.SONARR, nav)
-    val series = rememberLoader(api) { api.series() }
+    var force by remember { mutableStateOf(false) }
+    val series = rememberLoader(api, cached = { api.series.stale() }) { api.series.fresh(if (force) 0 else 60_000).also { force = false } }
     var term by rememberSaveable { mutableStateOf("") }
     var filter by rememberSaveable { mutableStateOf("all") }
     val all = series.data.orEmpty()
@@ -56,7 +57,7 @@ fun SeriesScreen(vm: AppViewModel, nav: NavController) {
     }
     val list = all.filter { term.isBlank() || it.title.contains(term.trim(), true) }.filter { matches(it, filter) }
 
-    PullToRefreshBox(isRefreshing = series.loading && series.data != null, onRefresh = { series.refresh() }) {
+    PullToRefreshBox(isRefreshing = series.loading && series.data != null, onRefresh = { force = true; series.refresh() }) {
         LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(12.dp)) {
             item {
                 Column(Modifier.statusBarsPadding().padding(top = 12.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {

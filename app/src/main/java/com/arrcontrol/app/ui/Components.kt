@@ -51,12 +51,20 @@ class Loader<T> {
     fun refresh() { tick++ }
 }
 
-/** Loads (and optionally polls while the app is visible) some data. */
+/**
+ * Loads (and optionally polls while the app is visible) some data.
+ * [cached], if given, supplies the last known value to show while the real load runs.
+ */
 @Composable
-fun <T> rememberLoader(vararg keys: Any?, intervalMs: Long? = null, load: suspend () -> T): Loader<T> {
+fun <T> rememberLoader(vararg keys: Any?, intervalMs: Long? = null, cached: (suspend () -> T?)? = null, load: suspend () -> T): Loader<T> {
     val loader = remember(*keys) { Loader<T>() }
     val owner = LocalLifecycleOwner.current
     val current by rememberUpdatedState(load)
+    LaunchedEffect(loader) {
+        if (cached != null && loader.data == null) {
+            try { cached()?.let { if (loader.data == null) loader.data = it } } catch (c: CancellationException) { throw c } catch (_: Exception) {}
+        }
+    }
     LaunchedEffect(loader, loader.tick, intervalMs) {
         owner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
             while (true) {

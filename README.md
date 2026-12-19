@@ -1,18 +1,18 @@
 <div align="center">
 
-# Arr Control
+# Couchtarr
 
 **Your home media server, in your pocket.**
 
 A native Android app to manage **Radarr**, **Sonarr**, **Prowlarr**, **qBittorrent** and **Seerr** from a single place.
 
-Designed and built with [Claude Code](https://claude.com/claude-code).
+<sub>Formerly <i>Arr Control</i>. Designed and built with <a href="https://claude.com/claude-code">Claude Code</a>.</sub>
 
 ![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?logo=kotlin&logoColor=white)
-![Version](https://img.shields.io/badge/version-1.6.1-4E9BFF)
+![Version](https://img.shields.io/badge/version-2.0-4E9BFF)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
-[![CodeQL](https://github.com/mattygazzo/ArrControl/actions/workflows/codeql.yml/badge.svg)](https://github.com/mattygazzo/ArrControl/actions/workflows/codeql.yml)
+[![CodeQL](https://github.com/mattygazzo/Couchtarr/actions/workflows/codeql.yml/badge.svg)](https://github.com/mattygazzo/Couchtarr/actions/workflows/codeql.yml)
 [![Claude Code](https://img.shields.io/badge/built%20with-Claude%20Code-D97757?logo=claude&logoColor=white)](https://claude.com/claude-code)
 
 <img src="docs/screenshots/01-home.jpg" width="200" alt="Home" />&nbsp;
@@ -25,29 +25,29 @@ Designed and built with [Claude Code](https://claude.com/claude-code).
 
 ## What it does
 
-Arr Control brings every service of your *arr stack together in one app. Instead of juggling five web interfaces in your phone's browser, you get a Home screen with the status of everything, a browsable library with posters, and live downloads.
+Couchtarr brings every service of your *arr stack together in one app. Instead of juggling five web interfaces in your phone's browser, you get a Home screen with the status of everything, a browsable library with posters, and live downloads.
 
 ### 🏠 Home
 - Status of every service (online/offline, version, response time)
 - **Live qBittorrent** panel with speeds and active torrents
-- **What to watch tonight?** picks a random movie from your library
-- Library **statistics**: disk space, quality, genres
+- Library counts, disk space and what's coming out this week
+- Opens instantly with the last known data, then refreshes in the background
 
 ### 🧭 Discover
-- Trending titles, popular movies and series, genres and **streaming platforms** for your country (via Seerr)
-- Actor and director pages, full collections, unified search
+- Trending titles, popular and upcoming movies and series, and **streaming platforms** for your country (via Seerr)
+- Search for movies and series
 - Request movies and series on Seerr, down to individual seasons
 
 ### 🎬 Movies and 📺 Series
 - Your Radarr and Sonarr libraries with posters, filters (downloaded, missing, continuing…) and search
 - Detailed view: file, quality, codecs, audio, languages and subtitles
 - **Automatic** or **interactive** release search, for a movie, a season or a single episode
-- Detail screen colors taken from the poster, with an animated poster → detail transition
 
 ### ⬇️ Downloads
 - Every qBittorrent torrent with progress, speed, seeds/peers and ETA
 - Pause and resume (one or all), delete with or without files
 - Toggle for **alternative speed limits**
+- **Free search across all Prowlarr indexers** (from the Prowlarr tile on Home), handy when a release is published under a localized title
 
 ### 📱 Android integration
 - **Download notification** with live progress (Android 16 Live Update, shown in the Now Bar)
@@ -55,7 +55,6 @@ Arr Control brings every service of your *arr stack together in one app. Instead
 - Home screen **widget** and **Quick Settings tile** for speed limits
 - App icon **shortcuts**
 - **Share to the app** links from IMDb, TMDB, YouTube or Letterboxd to jump straight to the title
-- **Watch on TV**: opens the movie on an LG webOS TV (Plex or Jellyfin)
 - Fingerprint lock; credentials stored encrypted on the device
 
 <div align="center">
@@ -93,8 +92,8 @@ Titles, plots and streaming platforms follow your phone's language and country.
 You need JDK 17 and the Android SDK (compileSdk 36).
 
 ```bash
-git clone https://github.com/mattygazzo/ArrControl.git
-cd ArrControl
+git clone https://github.com/mattygazzo/Couchtarr.git
+cd Couchtarr
 ./gradlew assembleRelease
 ```
 
@@ -106,7 +105,7 @@ Kotlin · Jetpack Compose · Material 3 · Navigation Compose · OkHttp · kotli
 
 ## Important notes
 
-- **Unofficial app.** Arr Control is not affiliated with or endorsed by the Radarr, Sonarr, Prowlarr, qBittorrent or Seerr projects, or by LG. Their names are used only to describe which services it works with.
+- **Unofficial app.** Couchtarr is not affiliated with or endorsed by the Radarr, Sonarr, Prowlarr, qBittorrent or Seerr projects. Their names are used only to describe which services it works with.
 - **No content included.** The app is only a front end for services you install and run yourself: it does not contain, search for on its own, or distribute any media. You are responsible for how you use your services and for respecting the copyright laws of your country.
 - **No warranty.** The software is provided "as is", without warranty of any kind (see [LICENSE](LICENSE)). Actions such as deleting torrents and files really act on your servers: use them with care.
 - **Security.** Credentials stay on your phone, encrypted with the Android Keystore, and are only sent to your own servers. Avoid exposing your services to the internet without protection: prefer a VPN into your home network.
@@ -115,7 +114,7 @@ Kotlin · Jetpack Compose · Material 3 · Navigation Compose · OkHttp · kotli
 
 The code is checked automatically on GitHub:
 
-- **CodeQL** static analysis on every change and once a week ([results](https://github.com/mattygazzo/ArrControl/security/code-scanning))
+- **CodeQL** static analysis on every change and once a week ([results](https://github.com/mattygazzo/Couchtarr/security/code-scanning))
 - **Dependabot** alerts for known vulnerabilities in the libraries used
 - **Secret scanning** with push protection
 - No analytics, ads or trackers
@@ -130,6 +129,7 @@ Movie and series data and images provided by [TMDB](https://www.themoviedb.org/)
 
 - [Inter](https://github.com/rsms/inter) and [Space Grotesk](https://github.com/floriankarsten/space-grotesk) fonts, under the SIL Open Font License 1.1 (full texts in [`licenses/`](licenses/))
 - AndroidX, Jetpack Compose, Kotlin, kotlinx, OkHttp and Coil libraries, under the Apache License 2.0
+- [Material Design Icons](https://github.com/google/material-design-icons) by Google, under the Apache License 2.0
 
 ## License
 

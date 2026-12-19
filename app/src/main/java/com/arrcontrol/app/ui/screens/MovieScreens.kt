@@ -19,7 +19,6 @@ import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.List
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
-import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.*
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
@@ -78,7 +77,9 @@ private fun movieStatus(m: Movie, q: QueueItem?): MStatus = when {
 @Composable
 fun MoviesScreen(vm: AppViewModel, nav: NavController) {
     val api = vm.services.radarr ?: return NotConfiguredScreen("Movies", ServiceType.RADARR, nav)
-    val movies = rememberLoader(api) { api.movies() }
+    // last known list right away; reuse a copy fetched in the last minute (e.g. by Home)
+    var force by remember { mutableStateOf(false) }
+    val movies = rememberLoader(api, cached = { api.movies.stale() }) { api.movies.fresh(if (force) 0 else 60_000).also { force = false } }
     val queue = rememberLoader(api, intervalMs = vm.refreshMs.coerceAtLeast(5000)) { api.queue() }
     var filter by rememberSaveable { mutableStateOf("all") }
     var term by rememberSaveable { mutableStateOf("") }
@@ -92,7 +93,7 @@ fun MoviesScreen(vm: AppViewModel, nav: NavController) {
     }
     val list = all.filter { term.isBlank() || it.title.contains(term.trim(), ignoreCase = true) }.filter { matches(it, filter) }
 
-    PullToRefreshBox(isRefreshing = movies.loading && movies.data != null, onRefresh = { movies.refresh(); queue.refresh() }) {
+    PullToRefreshBox(isRefreshing = movies.loading && movies.data != null, onRefresh = { force = true; movies.refresh(); queue.refresh() }) {
         LazyVerticalGrid(
             GridCells.Fixed(3), Modifier.fillMaxSize(),
             contentPadding = PaddingValues(16.dp), horizontalArrangement = Arrangement.spacedBy(10.dp), verticalArrangement = Arrangement.spacedBy(12.dp),
@@ -303,7 +304,7 @@ fun ReleasesScreen(vm: AppViewModel, nav: NavController, kind: String, id: Int, 
                             verticalAlignment = Alignment.CenterVertically,
                         ) { Icon(Icons.Rounded.Check, null, tint = C.Ok, modifier = Modifier.size(16.dp)); Spacer(Modifier.width(6.dp)); Text("Sent", color = C.Ok, fontWeight = FontWeight.SemiBold, fontSize = 13.sp) }
                         r.guid in grabbing -> Box(Modifier.size(44.dp), contentAlignment = Alignment.Center) { CircularProgressIndicator(Modifier.size(20.dp), color = C.Accent, strokeWidth = 2.dp) }
-                        else -> IconBtn(Icons.Rounded.Download, "Download", {
+                        else -> IconBtn(AppIcons.Download, "Download", {
                             grabbing.add(r.guid)
                             scope.launch {
                                 runCatching { if (kind == "movie") radarr!!.grab(r) else sonarr!!.grab(r) }

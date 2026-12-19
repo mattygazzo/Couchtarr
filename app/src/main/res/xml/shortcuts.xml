@@ -21,11 +21,4 @@
             <extra android:name="route" android:value="downloads" />
         </intent>
     </shortcut>
-    <shortcut android:shortcutId="tonight" android:enabled="true" android:icon="@drawable/ic_sc_tonight"
-        android:shortcutShortLabel="@string/sc_tonight" android:shortcutLongLabel="@string/sc_tonight_long">
-        <intent android:action="android.intent.action.VIEW" android:targetPackage="com.arrcontrol.app"
-            android:targetClass="com.arrcontrol.app.MainActivity">
-            <extra android:name="route" android:value="tonight" />
-        </intent>
-    </shortcut>
 </shortcuts>

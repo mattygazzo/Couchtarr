@@ -39,7 +39,7 @@ private fun grabBody(r: Release) = buildJsonObject { put("guid", r.guid); put("i
 
 class RadarrApi(cfg: ServiceConfig) : KeyedApi(cfg, "/api/v3") {
     suspend fun version(): String = get("/system/status").o().s("version") ?: "?"
-    suspend fun missingCount(): Int = get("/wanted/missing?page=1&pageSize=1&monitored=true").o().i("totalRecords") ?: 0
+    val missing = cached("/wanted/missing?page=1&pageSize=1&monitored=true") { it.o().i("totalRecords") ?: 0 }
 
     fun parseMovie(m: JsonObject?): Movie {
         val f = m.obj("movieFile")
@@ -62,7 +62,8 @@ class RadarrApi(cfg: ServiceConfig) : KeyedApi(cfg, "/api/v3") {
         )
     }
 
-    suspend fun movies(): List<Movie> = get("/movie").a().map { parseMovie(it.o()) }.sortedBy { it.title.lowercase() }
+    /** The whole library: cached, see [KeyedApi.Cached]. */
+    val movies = cached("/movie") { e -> e.a().map { parseMovie(it.o()) }.sortedBy { it.title.lowercase() } }
     suspend fun movie(id: Int): Movie = parseMovie(get("/movie/$id").o())
     suspend fun queue(): List<QueueItem> = get("/queue?page=1&pageSize=200").o().arr("records").map { parseQueue(it.o()) }
     suspend fun releases(movieId: Int): List<Release> = get("/release?movieId=$movieId", long = true).a().map { parseRelease(it.o()) }
@@ -72,16 +73,18 @@ class RadarrApi(cfg: ServiceConfig) : KeyedApi(cfg, "/api/v3") {
     }
     suspend fun setMonitored(m: Movie, v: Boolean) {
         put("/movie/${m.id}", JsonObject(m.raw + ("monitored" to JsonPrimitive(v))))
+        movies.invalidate()
     }
-    suspend fun disks(): List<DiskInfo> = get("/diskspace").a().map {
+    val disks = cached("/diskspace") { e -> e.a().map {
         DiskInfo(it.o().s("path").orEmpty(), it.o().l("freeSpace") ?: 0, it.o().l("totalSpace") ?: 0)
-    }
-    suspend fun calendar(start: String, end: String): List<CalendarItem> =
-        get("/calendar?start=$start&end=$end").a().map {
+    } }
+    fun calendar(start: String, end: String) = cached("/calendar?start=$start&end=$end") { e ->
+        e.a().map {
             val m = it.o()
             val date = m.s("digitalRelease") ?: m.s("physicalRelease") ?: m.s("inCinemas")
             CalendarItem(m.s("title").orEmpty(), "Movie", date, images(m, "poster", cfg.base), true)
         }
+    }
     suspend fun history(movieId: Int): List<HistoryItem> = get("/history/movie?movieId=$movieId").a().map {
         val h = it.o()
         HistoryItem(h.s("eventType").orEmpty(), h.s("date"), h.s("sourceTitle").orEmpty(), h.obj("data").s("indexer"))
@@ -101,13 +104,13 @@ class RadarrApi(cfg: ServiceConfig) : KeyedApi(cfg, "/api/v3") {
             "minimumAvailability" to JsonPrimitive("released"),
             "addOptions" to buildJsonObject { put("searchForMovie", search) },
         ))
-        return post("/movie", body).o().i("id") ?: 0
+        return (post("/movie", body).o().i("id") ?: 0).also { movies.invalidate() }
     }
 }
 
 class SonarrApi(cfg: ServiceConfig) : KeyedApi(cfg, "/api/v3") {
     suspend fun version(): String = get("/system/status").o().s("version") ?: "?"
-    suspend fun missingCount(): Int = get("/wanted/missing?page=1&pageSize=1&monitored=true").o().i("totalRecords") ?: 0
+    val missing = cached("/wanted/missing?page=1&pageSize=1&monitored=true") { it.o().i("totalRecords") ?: 0 }
 
     private fun parseSeries(x: JsonObject?): Series {
         val st = x.obj("statistics")
@@ -125,7 +128,8 @@ class SonarrApi(cfg: ServiceConfig) : KeyedApi(cfg, "/api/v3") {
         )
     }
 
-    suspend fun series(): List<Series> = get("/series").a().map { parseSeries(it.o()) }.sortedBy { it.title.lowercase() }
+    /** The whole library: cached, see [KeyedApi.Cached]. */
+    val series = cached("/series") { e -> e.a().map { parseSeries(it.o()) }.sortedBy { it.title.lowercase() } }
     suspend fun seriesById(id: Int): Series = parseSeries(get("/series/$id").o())
     suspend fun episodes(seriesId: Int): List<Episode> = get("/episode?seriesId=$seriesId").a().map {
         val e = it.o()
@@ -141,12 +145,13 @@ class SonarrApi(cfg: ServiceConfig) : KeyedApi(cfg, "/api/v3") {
         EpisodeFile(it.o().i("id") ?: 0, qualityName(it.o()) ?: "?", it.o().l("size") ?: 0)
     }
     suspend fun queue(): List<QueueItem> = get("/queue?page=1&pageSize=200").o().arr("records").map { parseQueue(it.o()) }
-    suspend fun calendar(start: String, end: String): List<CalendarItem> =
-        get("/calendar?start=$start&end=$end&includeSeries=true").a().map {
+    fun calendar(start: String, end: String) = cached("/calendar?start=$start&end=$end&includeSeries=true") { el ->
+        el.a().map {
             val e = it.o(); val s = e.obj("series")
             val code = "S%02dE%02d".format(e.i("seasonNumber") ?: 0, e.i("episodeNumber") ?: 0)
             CalendarItem(s.s("title") ?: e.s("title").orEmpty(), code, e.s("airDateUtc"), images(s, "poster", cfg.base), false)
         }
+    }
     suspend fun releasesEpisode(episodeId: Int) = get("/release?episodeId=$episodeId", long = true).a().map { parseRelease(it.o()) }
     suspend fun releasesSeason(seriesId: Int, season: Int) =
         get("/release?seriesId=$seriesId&seasonNumber=$season", long = true).a().map { parseRelease(it.o()) }
@@ -160,10 +165,11 @@ class SonarrApi(cfg: ServiceConfig) : KeyedApi(cfg, "/api/v3") {
     }
     suspend fun setMonitored(s: Series, v: Boolean) {
         put("/series/${s.id}", JsonObject(s.raw + ("monitored" to JsonPrimitive(v))))
+        series.invalidate()
     }
-    suspend fun disks(): List<DiskInfo> = get("/diskspace").a().map {
+    val disks = cached("/diskspace") { e -> e.a().map {
         DiskInfo(it.o().s("path").orEmpty(), it.o().l("freeSpace") ?: 0, it.o().l("totalSpace") ?: 0)
-    }
+    } }
     suspend fun profiles(): List<Profile> = profiles(get("/qualityprofile"))
     suspend fun rootFolders(): List<RootFolder> = roots(get("/rootfolder"))
     suspend fun lookup(term: String): List<LookupResult> = get("/series/lookup?term=${enc(term)}", long = true).a().map {
@@ -183,30 +189,21 @@ class SonarrApi(cfg: ServiceConfig) : KeyedApi(cfg, "/api/v3") {
         runCatching { get("/languageprofile").a().firstOrNull().o().i("id") }.getOrNull()?.let {
             extra["languageProfileId"] = JsonPrimitive(it)
         }
-        return post("/series", JsonObject(l.raw + extra)).o().i("id") ?: 0
+        return (post("/series", JsonObject(l.raw + extra)).o().i("id") ?: 0).also { series.invalidate() }
     }
 }
 
 class ProwlarrApi(cfg: ServiceConfig) : KeyedApi(cfg, "/api/v1") {
     suspend fun version(): String = get("/system/status").o().s("version") ?: "?"
 
-    suspend fun stats(): IndexerStats = coroutineScope {
+    /** Enabled indexers and how many of them are currently failing. */
+    suspend fun health(): IndexerHealth = coroutineScope {
         val idx = async { get("/indexer").a() }
         val status = async { runCatching { get("/indexerstatus").a() }.getOrDefault(emptyList()) }
-        val stats = async { runCatching { get("/indexerstats").o().arr("indexers") }.getOrDefault(emptyList()) }
         val failing = status.await().mapNotNull { it.o().i("indexerId") }.toSet()
-        val st = stats.await().associateBy { it.o().i("indexerId") }
-        val list = idx.await().map {
-            val o = it.o(); val id = o.i("id") ?: 0; val s = st[id].o()
-            Indexer(id, o.s("name").orEmpty(), o.b("enable") ?: false, o.s("protocol").orEmpty(), o.s("privacy").orEmpty(),
-                s.i("averageResponseTime"), s.i("numberOfQueries") ?: 0, s.i("numberOfGrabs") ?: 0,
-                (s.i("numberOfFailedQueries") ?: 0) + (s.i("numberOfFailedGrabs") ?: 0), id in failing)
-        }.sortedWith(compareByDescending<Indexer> { it.enabled }.thenBy { it.name.lowercase() })
-        IndexerStats(list, list.sumOf { it.queries }, list.sumOf { it.grabs }, list.sumOf { it.failures })
+        val enabled = idx.await().mapNotNull { it.o() }.filter { it.b("enable") == true }.mapNotNull { it.i("id") }
+        IndexerHealth(enabled.size, enabled.count { it in failing })
     }
-
-    /** returns number of failing indexers */
-    suspend fun testAll(): Int = post("/indexer/testall", long = true).a().count { it.o().b("isValid") == false }
 
     suspend fun search(q: String): List<SearchResult> = get("/search?query=${enc(q)}&type=search&limit=100", long = true).a().map {
         val r = it.o()
@@ -221,41 +218,7 @@ class ProwlarrApi(cfg: ServiceConfig) : KeyedApi(cfg, "/api/v1") {
 }
 
 class SeerrApi(cfg: ServiceConfig) : KeyedApi(cfg, "/api/v1") {
-    private val details = HashMap<String, Triple<String, String?, String?>>()
-
     suspend fun version(): String = get("/status").o().s("version") ?: "?"
-    suspend fun pendingCount(): Int = get("/request/count").o().i("pending") ?: 0
-
-    private suspend fun detail(type: String, tmdbId: Int): Triple<String, String?, String?> {
-        val key = "$type/$tmdbId"
-        details[key]?.let { return it }
-        val d = runCatching { get("/${if (type == "tv") "tv" else "movie"}/$tmdbId").o() }.getOrNull()
-        val t = Triple(
-            d.s("title") ?: d.s("name") ?: "TMDB $tmdbId",
-            d.s("posterPath")?.let { "https://image.tmdb.org/t/p/w342$it" },
-            (d.s("releaseDate") ?: d.s("firstAirDate"))?.take(4),
-        )
-        details[key] = t
-        return t
-    }
-
-    suspend fun requests(filter: String): List<MediaRequest> = coroutineScope {
-        val list = get("/request?take=40&skip=0&filter=$filter&sort=added").o().arr("results").map { it.o() }
-        list.map { r ->
-            async {
-                val media = r.obj("media")
-                val type = r.s("type") ?: media.s("mediaType") ?: "movie"
-                val tmdb = media.i("tmdbId") ?: 0
-                val (title, poster, year) = detail(type, tmdb)
-                MediaRequest(
-                    id = r.i("id") ?: 0, status = r.i("status") ?: 1, type = type, tmdbId = tmdb,
-                    requestedBy = r.obj("requestedBy").let { u -> u.s("displayName") ?: u.s("username") ?: u.s("plexUsername") ?: u.s("jellyfinUsername") ?: u.s("email") ?: "?" },
-                    createdAt = r.s("createdAt"), mediaStatus = media.i("status") ?: 1, title = title, poster = poster, year = year,
-                    seasons = r.arr("seasons").mapNotNull { s -> s.o().i("seasonNumber") }.takeIf { it.isNotEmpty() }?.joinToString(", ") { "S$it" },
-                )
-            }
-        }.map { it.await() }
-    }
 
     suspend fun search(term: String, tv: Boolean): List<LookupResult> = coroutineScope {
         // Seerr rejects '+' for spaces: it wants RFC 3986 encoding
@@ -301,8 +264,6 @@ class SeerrApi(cfg: ServiceConfig) : KeyedApi(cfg, "/api/v1") {
             year = (m.s("releaseDate") ?: m.s("firstAirDate"))?.take(4)?.toIntOrNull() ?: 0,
             poster = tmdbImg(m.s("posterPath"), "w342"), backdrop = tmdbImg(m.s("backdropPath"), "w780"),
             rating = m.d("voteAverage")?.takeIf { it > 0 }, overview = m.s("overview").orEmpty(),
-            popularity = m.d("popularity") ?: 0.0,
-            role = m.s("character")?.takeIf { it.isNotBlank() } ?: m.s("job"),
             status = info.i("status")?.takeIf { it in 2..6 }, arrId = info.i("externalServiceId"),
         )
     }
@@ -329,12 +290,6 @@ class SeerrApi(cfg: ServiceConfig) : KeyedApi(cfg, "/api/v1") {
             .toMap().also { if (it.isNotEmpty()) logoCache = it }
     }
 
-    private val genreCache = HashMap<Boolean, List<Genre>>()
-    suspend fun genres(tv: Boolean): List<Genre> = genreCache[tv] ?: get("/discover/genreslider/${if (tv) "tv" else "movie"}?language=${Fmt.contentLang}").a()
-        .mapNotNull { it.o() }
-        .map { g -> Genre(g.i("id") ?: 0, g.s("name").orEmpty(), g.arr("backdrops").firstOrNull()?.let { b -> tmdbImg((b as? JsonPrimitive)?.contentOrNull, "w780") }) }
-        .filter { it.id > 0 }.also { genreCache[tv] = it }
-
     private fun castMember(o: JsonObject, role: String?) =
         CastMember(o.i("id") ?: 0, o.s("name").orEmpty(), role?.takeIf { it.isNotBlank() }, tmdbImg(o.s("profilePath"), "w185"))
 
@@ -360,7 +315,6 @@ class SeerrApi(cfg: ServiceConfig) : KeyedApi(cfg, "/api/v1") {
             val st = s.i("status") ?: 1
             if (st in 2..6) seasonStatus[n] = st
         }
-        val coll = m.obj("collection")
         return SeerrDetail(
             item = item, tagline = m.s("tagline")?.takeIf { it.isNotBlank() },
             genres = m.arr("genres").mapNotNull { it.o().s("name") },
@@ -374,9 +328,6 @@ class SeerrApi(cfg: ServiceConfig) : KeyedApi(cfg, "/api/v1") {
             directors = (if (tv) m.arr("createdBy").mapNotNull { it.o() }.map { castMember(it, "Creator") }
                 else m.obj("credits").arr("crew").mapNotNull { it.o() }.filter { it.s("job") == "Director" }.map { castMember(it, "Director") })
                 .distinctBy { it.id }.take(3),
-            collection = coll?.i("id")?.let { cid ->
-                CollectionRef(cid, coll.s("name").orEmpty(), tmdbImg(coll.s("posterPath"), "w342"), tmdbImg(coll.s("backdropPath"), "w780"))
-            },
             seasonList = m.arr("seasons").mapNotNull { it.o() }.mapNotNull { s ->
                 val n = s.i("seasonNumber") ?: return@mapNotNull null
                 if (n == 0) null else SeasonEntry(n, s.s("name") ?: "Season $n", s.i("episodeCount") ?: 0, s.s("airDate")?.take(4), seasonStatus[n])
@@ -385,45 +336,13 @@ class SeerrApi(cfg: ServiceConfig) : KeyedApi(cfg, "/api/v1") {
         )
     }
 
-    suspend fun person(id: Int): PersonDetail = coroutineScope {
-        val pa = async { get("/person/$id?language=${Fmt.contentLang}").o() }
-        val ca = async { runCatching { get("/person/$id/combined_credits?language=${Fmt.contentLang}").o() }.getOrNull() }
-        val p = pa.await()
-        val credits = ca.await()
-        val bio = p.s("biography")?.takeIf { it.isNotBlank() }
-            ?: runCatching { get("/person/$id").o().s("biography") }.getOrNull().orEmpty()
-        fun list(k: String) = credits.arr(k).mapNotNull { it.o()?.let { m -> parseItem(m, null) } }
-            .groupBy { "${it.tv}/${it.tmdbId}" }.map { (_, v) -> v.first().copy(role = v.mapNotNull { x -> x.role }.distinct().joinToString(", ").ifBlank { null }) }
-            .sortedByDescending { it.year }
-        PersonDetail(
-            id = id, name = p.s("name").orEmpty(), bio = bio, birthday = p.s("birthday"), deathday = p.s("deathday"),
-            place = p.s("placeOfBirth"), department = p.s("knownForDepartment"), photo = tmdbImg(p.s("profilePath"), "h632"),
-            cast = list("cast"), crew = list("crew"),
-        )
-    }
-
-    suspend fun collection(id: Int): CollectionDetail {
-        val c = get("/collection/$id?language=${Fmt.contentLang}").o() ?: throw ApiException("Collection not found")
-        return CollectionDetail(
-            id = id, name = c.s("name").orEmpty(), overview = c.s("overview").orEmpty(),
-            poster = tmdbImg(c.s("posterPath"), "w342"), backdrop = tmdbImg(c.s("backdropPath"), "w780"),
-            parts = c.arr("parts").mapNotNull { it.o()?.let { m -> parseItem(m, false) } }.sortedBy { if (it.year > 0) it.year else 9999 },
-        )
-    }
-
-    /** Movies, series and people for a query. */
-    suspend fun searchAll(term: String): SearchAll = coroutineScope {
+    /** Movies and series for a query. */
+    suspend fun searchAll(term: String): List<DiscoverItem> = coroutineScope {
         val q = enc(term).replace("+", "%20")
         val pages = (1..2).map { p ->
             async { runCatching { get("/search?query=$q&page=$p&language=${Fmt.contentLang}").o().arr("results") }.getOrElse { if (p == 1) throw it else emptyList() } }
         }.flatMap { it.await() }.mapNotNull { it.o() }
-        SearchAll(
-            items = pages.mapNotNull { parseItem(it, null) }.distinctBy { "${it.tv}/${it.tmdbId}" },
-            people = pages.filter { it.s("mediaType") == "person" }.map { p ->
-                PersonHit(p.i("id") ?: 0, p.s("name").orEmpty(), tmdbImg(p.s("profilePath"), "w185"),
-                    p.arr("knownFor").mapNotNull { k -> k.o().let { o -> o.s("title") ?: o.s("name") } }.take(2).joinToString(", ").ifBlank { null })
-            }.distinctBy { it.id },
-        )
+        pages.mapNotNull { parseItem(it, null) }.distinctBy { "${it.tv}/${it.tmdbId}" }
     }
 
     /** Resolves an IMDb id (tt…) to a TMDB item through Seerr's id search. */
@@ -462,9 +381,6 @@ class SeerrApi(cfg: ServiceConfig) : KeyedApi(cfg, "/api/v1") {
         pageCache.clear()  // statuses changed
         return st
     }
-
-    suspend fun approve(id: Int) { post("/request/$id/approve") }
-    suspend fun decline(id: Int) { post("/request/$id/decline") }
 }
 
 class Services(val settings: AppSettings) {

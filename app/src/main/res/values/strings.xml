@@ -2,10 +2,8 @@
 <resources>
     <string name="widget_desc">Download speed and upcoming releases</string>
     <string name="sc_search">Search</string>
-    <string name="sc_search_long">Search movies, series and people</string>
+    <string name="sc_search_long">Search movies and series</string>
     <string name="sc_discover">Discover</string>
     <string name="sc_downloads">Downloads</string>
-    <string name="sc_tonight">Tonight?</string>
-    <string name="sc_tonight_long">What to watch tonight?</string>
-    <string name="share_label">Search in Arr Control</string>
+    <string name="share_label">Search in Couchtarr</string>
 </resources>

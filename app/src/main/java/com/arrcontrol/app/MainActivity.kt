@@ -14,7 +14,7 @@ import androidx.biometric.BiometricPrompt
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.*
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.Fingerprint
+import com.arrcontrol.app.ui.AppIcons
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.*
@@ -46,6 +46,7 @@ class MainActivity : FragmentActivity() {
             navigationBarStyle = androidx.activity.SystemBarStyle.dark(android.graphics.Color.TRANSPARENT),
         )
         super.onCreate(savedInstanceState)
+        com.arrcontrol.app.data.LibraryCache.init(applicationContext)
         unlocked = savedInstanceState?.getBoolean("unlocked") ?: !vm.settings.biometric
         if (!unlocked) authenticate()
         if (savedInstanceState == null) handleIntent(intent)
@@ -88,7 +89,7 @@ class MainActivity : FragmentActivity() {
         })
         prompt.authenticate(
             BiometricPrompt.PromptInfo.Builder()
-                .setTitle("Arr Control")
+                .setTitle("Couchtarr")
                 .setSubtitle("Unlock to access your servers")
                 .setAllowedAuthenticators(authenticators)
                 .build()
@@ -102,9 +103,9 @@ private fun LockScreen(onUnlock: () -> Unit) {
         Modifier.fillMaxSize().background(C.Bg).padding(32.dp),
         verticalArrangement = Arrangement.Center, horizontalAlignment = Alignment.CenterHorizontally,
     ) {
-        Icon(Icons.Rounded.Fingerprint, null, tint = C.Accent, modifier = Modifier.size(72.dp))
+        Icon(AppIcons.Fingerprint, null, tint = C.Accent, modifier = Modifier.size(72.dp))
         Spacer(Modifier.height(16.dp))
-        Text("Arr Control is locked", style = T.h2)
+        Text("Couchtarr is locked", style = T.h2)
         Spacer(Modifier.height(24.dp))
         PrimaryButton("Unlock", onUnlock, Modifier.fillMaxWidth())
     }
@@ -142,6 +143,7 @@ object Notifier {
 class CheckWorker(ctx: Context, params: WorkerParameters) : CoroutineWorker(ctx, params) {
     override suspend fun doWork(): Result {
         val ctx = applicationContext
+        com.arrcontrol.app.data.LibraryCache.init(ctx)
         runCatching { Widgets.refresh(ctx) }
         val settings = ConfigStore(ctx).current
         if (!settings.notifications) return Result.success()

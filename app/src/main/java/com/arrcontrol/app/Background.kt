@@ -215,6 +215,7 @@ class AltSpeedTile : TileService() {
 class ArrWidget : AppWidgetProvider() {
     override fun onUpdate(context: Context, manager: AppWidgetManager, ids: IntArray) {
         Widgets.render(context)
+        LibraryCache.init(context.applicationContext)
         val pending = goAsync()
         CoroutineScope(Dispatchers.IO).launch {
             try { withTimeout(20_000) { Widgets.refresh(context) } } catch (_: Exception) {} finally { pending.finish() }
@@ -259,12 +260,14 @@ object Widgets {
     }
 
     suspend fun refresh(ctx: Context) = coroutineScope {
+        // no widget on the home screen: nothing to download
+        if (AppWidgetManager.getInstance(ctx).getAppWidgetIds(ComponentName(ctx, ArrWidget::class.java)).isEmpty()) return@coroutineScope
         val svc = Services(ConfigStore(ctx).current)
         val qb = async { runCatching { svc.qbit?.mainData() }.getOrNull() }
         val up = async {
             val start = LocalDate.now().toString(); val end = LocalDate.now().plusDays(7).toString()
-            val a = runCatching { svc.sonarr?.calendar(start, end) }.getOrNull().orEmpty()
-            val b = runCatching { svc.radarr?.calendar(start, end) }.getOrNull().orEmpty()
+            val a = runCatching { svc.sonarr?.calendar(start, end)?.fresh() }.getOrNull().orEmpty()
+            val b = runCatching { svc.radarr?.calendar(start, end)?.fresh() }.getOrNull().orEmpty()
             if (svc.sonarr == null && svc.radarr == null) null else (a + b).sortedBy { it.dateUtc ?: "9" }
         }
         push(ctx, qb.await(), up.await())

@@ -90,7 +90,7 @@ fun DownloadsScreen(vm: AppViewModel, nav: NavController) {
                     }
                     Panel(Modifier.fillMaxWidth(), padding = PaddingValues(horizontal = 14.dp, vertical = 4.dp)) {
                         Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(Icons.Rounded.Speed, null, tint = C.Muted, modifier = Modifier.size(18.dp))
+                            Icon(AppIcons.Speed, null, tint = C.Muted, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(10.dp))
                             Column(Modifier.weight(1f)) {
                                 Text("Alternative speed limits", style = T.body.copy(fontSize = 13.sp))
@@ -129,7 +129,7 @@ fun DownloadsScreen(vm: AppViewModel, nav: NavController) {
                         }
                     }
                     IconBtn(
-                        if (t.paused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause, if (t.paused) "Resume" else "Pause",
+                        if (t.paused) Icons.Rounded.PlayArrow else AppIcons.Pause, if (t.paused) "Resume" else "Pause",
                         { act({ if (t.paused) api.resume(t.hash) else api.pause(t.hash) }, if (t.paused) "Resumed" else "Paused") { data.refresh() } },
                         bg = C.Surface2, shapeRadius = 12.dp,
                     )
@@ -171,16 +171,17 @@ fun DownloadsScreen(vm: AppViewModel, nav: NavController) {
     }
 }
 
-// ======================================================================= Prowlarr
+// ======================================================================= Prowlarr: free search
+/**
+ * Searches every indexer by free text. Useful when Radarr/Sonarr search with the
+ * original title but the release is published under the localized one.
+ */
 @Composable
-fun IndexersScreen(vm: AppViewModel, nav: NavController) {
-    val api = vm.services.prowlarr ?: return NotConfiguredScreen("Indexer", ServiceType.PROWLARR, nav)
-    val stats = rememberLoader(api, intervalMs = 60_000) { api.stats() }
-    val version = rememberLoader(api) { api.version() }
+fun IndexerSearchScreen(vm: AppViewModel, nav: NavController) {
+    val api = vm.services.prowlarr ?: return NotConfiguredScreen("Indexer search", ServiceType.PROWLARR, nav)
     var term by rememberSaveable { mutableStateOf("") }
     var query by rememberSaveable { mutableStateOf("") }
     val results = rememberLoader(api, query) { if (query.isBlank()) null else api.search(query) }
-    var testing by remember { mutableStateOf(false) }
     val grabbed = remember { mutableStateListOf<String>() }
     val scope = rememberCoroutineScope()
     val toast = LocalToast.current
@@ -188,44 +189,11 @@ fun IndexersScreen(vm: AppViewModel, nav: NavController) {
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(16.dp), verticalArrangement = Arrangement.spacedBy(14.dp)) {
         item {
             Column(Modifier.statusBarsPadding(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                BackHeader("Indexer", "Prowlarr ${version.data?.let { "v$it" } ?: ""}", { nav.popBackStack() }, Color(0xFFFF9A52))
-                val s = stats.data
-                if (s != null) Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    StatTile("Total queries", "%,d".format(java.util.Locale.ENGLISH, s.queries), Modifier.weight(1f))
-                    StatTile("Total grabs", "%,d".format(java.util.Locale.ENGLISH, s.grabs), Modifier.weight(1f))
-                    StatTile("Failures", "${s.failures}", Modifier.weight(1f), if (s.failures > 0) C.Warn else C.Text)
-                }
-                if (s == null) stats.error?.let { ErrorBox(it) { stats.refresh() } } ?: LoadingBox()
-                if (s != null) Panel(Modifier.fillMaxWidth(), padding = PaddingValues(0.dp)) {
-                    s.indexers.forEach { i ->
-                        val (c, l) = when {
-                            !i.enabled -> C.Dim to "Disabled"
-                            i.failing -> C.Err to "Failing"
-                            (i.avgMs ?: 0) > 1500 -> C.Warn to "Slow"
-                            else -> C.Ok to "Active"
-                        }
-                        Row(Modifier.fillMaxWidth().padding(14.dp), verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                            Dot(c, 10.dp)
-                            Column(Modifier.weight(1f)) {
-                                Text(i.name, style = T.bodyStrong)
-                                Text("${i.protocol.replaceFirstChar { it.uppercase() }} · ${i.privacy} · ${i.avgMs?.let { "$it ms" } ?: "—"} · ${i.grabs} grab", style = T.tiny)
-                            }
-                            Text(l, color = c, fontSize = 11.sp, fontWeight = FontWeight.SemiBold)
-                        }
-                        HorizontalDivider(color = C.Divider)
-                    }
-                }
-                PrimaryButton(if (testing) "Testing…" else "Test all indexers", {
-                    testing = true
-                    scope.launch {
-                        runCatching { api.testAll() }.onSuccess { n -> toast(if (n == 0) "All indexers are working" else "$n indexer${if (n == 1) "" else "s"} with problems") }
-                            .onFailure { toast(friendlyError(it)) }
-                        testing = false; stats.refresh()
-                    }
-                }, Modifier.fillMaxWidth(), enabled = !testing)
-                Text("Free search across all indexers", style = T.h3)
+                BackHeader("Indexer search", "Prowlarr · all indexers", { nav.popBackStack() }, Color(0xFFFF9A52))
                 SearchField(term, { term = it }, "Title, release, …", onSearch = { query = term.trim() })
+                Text("Tip: search with the title the release uses (e.g. the Italian one), then send it to qBittorrent.", style = T.tiny.copy(color = C.Dim))
                 if (query.isNotBlank() && results.data == null) results.error?.let { ErrorBox(it) { results.refresh() } } ?: LoadingBox("Searching…")
+                if (query.isNotBlank() && results.data?.isEmpty() == true) Text("No results for \"$query\".", style = T.small)
             }
         }
         items(results.data.orEmpty(), key = { it.guid + it.indexerId }) { r ->
@@ -240,7 +208,7 @@ fun IndexersScreen(vm: AppViewModel, nav: NavController) {
                         }
                     }
                     if (r.guid in grabbed) Icon(Icons.Rounded.CheckCircle, "Sent", tint = C.Ok, modifier = Modifier.size(28.dp))
-                    else IconBtn(Icons.Rounded.Download, "Download", {
+                    else IconBtn(AppIcons.Download, "Download", {
                         scope.launch {
                             runCatching { api.grab(r) }.onSuccess { grabbed.add(r.guid); toast("Sent to the download client") }.onFailure { toast(friendlyError(it)) }
                         }

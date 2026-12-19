@@ -67,7 +67,12 @@ Couchtarr brings every service of your *arr stack together in one app. Instead o
 
 ## Installation
 
-Download the APK from the latest [Release](../../releases/latest) and install it on your phone (you'll need to allow installs from unknown sources).
+[<img src="https://raw.githubusercontent.com/ImranR98/Obtainium/main/assets/graphics/badge_obtainium.png" alt="Get it on Obtainium" height="54">](https://apps.obtainium.imranr.dev/redirect?r=obtainium://add/https://github.com/mattygazzo/Couchtarr)
+[<img src="https://img.shields.io/github/v/release/mattygazzo/Couchtarr?label=Download%20APK&logo=github&style=for-the-badge" alt="Download APK" height="54">](../../releases/latest)
+
+**Recommended: [Obtainium](https://github.com/ImranR98/Obtainium).** Tap the badge above on your phone (with Obtainium installed) and it adds Couchtarr for you; Obtainium then installs every new release automatically from this repository. You can also add it by hand: in Obtainium tap *Add App* and paste `https://github.com/mattygazzo/Couchtarr`.
+
+Or download the APK from the latest [Release](../../releases/latest) and install it yourself (you'll need to allow installs from unknown sources; updates are then up to you).
 
 Requirements: Android 8.0 or later, and your phone must be able to reach the services (same home network, a VPN such as Tailscale/WireGuard, or a reverse proxy).
 

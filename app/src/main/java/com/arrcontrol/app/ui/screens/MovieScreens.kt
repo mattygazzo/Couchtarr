@@ -178,6 +178,7 @@ fun MovieDetailScreen(vm: AppViewModel, nav: NavController, id: Int) {
                     profiles.data?.firstOrNull { it.id == m.qualityProfileId }?.let { Pill("Profile: ${it.name}", C.Text2, C.Surface) }
                 }
                 if (m.overview.isNotBlank()) Text(m.overview, style = T.body.copy(color = C.Text2, lineHeight = 21.sp))
+                TrailerButton(vm, false, m.tmdbId, m.title, m.year, m.raw.s("youTubeTrailerId"))
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     PrimaryButton("Auto search", { act({ api.autoSearch(m.id) }, "Automatic search started", null) }, Modifier.weight(1f), icon = Icons.Rounded.Search)
                     SecondaryButton("Interactive", { nav.navigate(Routes.releasesMovie(m.id)) }, Modifier.weight(1f), icon = Icons.AutoMirrored.Rounded.List)

@@ -58,7 +58,7 @@ class AppViewModel(app: Application) : AndroidViewModel(app) {
 object Routes {
     const val HOME = "home"; const val MOVIES = "movies"; const val SERIES = "series"
     const val DOWNLOADS = "downloads"; const val SETTINGS = "settings"
-    const val INDEXERS = "indexers"; const val DISCOVER = "discover"
+    const val INDEXERS = "indexers"; const val DISCOVER = "discover"; const val DISCOVER_SETTINGS = "dsettings"
     const val SHARE_PATTERN = "share?text={text}"
     fun share(text: String) = "share?text=${android.net.Uri.encode(text)}"
     fun discoverSearch(q: String) = "dsearch?q=${android.net.Uri.encode(q)}"
@@ -76,7 +76,7 @@ private data class Tab(val route: String, val label: String, val icon: ImageVect
 
 private val tabs = listOf(
     Tab(Routes.HOME, "Home", Icons.Rounded.Home, setOf("home", "settings", "indexers")),
-    Tab(Routes.DISCOVER, "Discover", AppIcons.Explore, setOf("discover", "dlist/{key}", "ditem/{type}/{id}", "dsearch?q={q}", Routes.SHARE_PATTERN)),
+    Tab(Routes.DISCOVER, "Discover", AppIcons.Explore, setOf("discover", "dsettings", "dlist/{key}", "ditem/{type}/{id}", "dsearch?q={q}", Routes.SHARE_PATTERN)),
     Tab(Routes.MOVIES, "Movies", AppIcons.Movie, setOf("movies", "movie/{id}", "add/{kind}?term={term}")),
     Tab(Routes.SERIES, "Series", AppIcons.Tv, setOf("series", "show/{id}")),
     Tab(Routes.DOWNLOADS, "Downloads", AppIcons.Download, setOf("downloads")),
@@ -117,6 +117,7 @@ fun ArrApp(vm: AppViewModel) {
             ) {
                 composable(Routes.HOME) { HomeScreen(vm, nav) }
                 composable(Routes.DISCOVER) { DiscoverScreen(vm, nav) }
+                composable(Routes.DISCOVER_SETTINGS) { DiscoverSettingsScreen(vm, nav) }
                 composable("dlist/{key}", listOf(navArgument("key") { type = NavType.StringType })) {
                     DiscoverListScreen(vm, nav, it.arguments!!.getString("key")!!)
                 }

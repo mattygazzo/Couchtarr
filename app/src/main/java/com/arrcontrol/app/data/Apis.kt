@@ -125,6 +125,7 @@ class SonarrApi(cfg: ServiceConfig) : KeyedApi(cfg, "/api/v3") {
             have = st.i("episodeFileCount") ?: 0, count = st.i("episodeCount") ?: 0, total = st.i("totalEpisodeCount") ?: 0,
             sizeOnDisk = st.l("sizeOnDisk") ?: 0, nextAiring = x.s("nextAiring"), monitored = x.b("monitored") ?: false,
             rating = x.obj("ratings").d("value"), raw = x ?: JsonObject(emptyMap()),
+            tmdbId = x.i("tmdbId") ?: 0,
         )
     }
 
@@ -249,8 +250,37 @@ class SeerrApi(cfg: ServiceConfig) : KeyedApi(cfg, "/api/v1") {
     }
 
     // ---------------------------------------------------------------- discover
-    private val pageCache = HashMap<String, DiscoverPage>()
-    private var logoCache: Map<Int, String>? = null
+    /**
+     * Caches live per server, not per instance: [Services] is rebuilt on every settings change
+     * (e.g. while customizing Discover) and the lists shouldn't reload each time.
+     */
+    private class Caches {
+        val pages = java.util.concurrent.ConcurrentHashMap<String, DiscoverPage>()
+        @Volatile var services: List<WatchProvider>? = null
+        @Volatile var sliders: List<SeerrSlider>? = null
+        @Volatile var region: String? = null
+    }
+    private companion object { val shared = java.util.concurrent.ConcurrentHashMap<String, Caches>() }
+    /** Identifies the server and key; use it as a remember key instead of the instance. */
+    val cacheKey: String = cfg.base + "#" + cfg.apiKey.hashCode()
+    private val c = shared.getOrPut(cacheKey) { Caches() }
+    private val pageCache get() = c.pages
+    private var servicesCache: List<WatchProvider>? by c::services
+    private var slidersCache: List<SeerrSlider>? by c::sliders
+    private var regionCache: String? by c::region
+
+    /** Drops the cached Discover layout and platforms (e.g. after editing them in Seerr). */
+    fun clearDiscoverCache() { c.sliders = null; c.services = null; c.region = null; c.pages.clear() }
+
+    /**
+     * Streaming region configured in Seerr (Settings › General), so the app shows the same
+     * platforms as the web UI; falls back to the phone's country.
+     */
+    suspend fun region(): String = regionCache ?: run {
+        val m = runCatching { get("/settings/main").o() }.getOrNull()
+        val r = (m.s("streamingRegion") ?: m.s("discoverRegion"))?.takeIf { it.length == 2 }?.uppercase() ?: Fmt.region
+        r.also { if (m != null) regionCache = it }
+    }
 
     private fun tmdbImg(p: String?, size: String) = p?.takeIf { it.isNotBlank() }?.let { "https://image.tmdb.org/t/p/$size$it" }
 
@@ -268,12 +298,18 @@ class SeerrApi(cfg: ServiceConfig) : KeyedApi(cfg, "/api/v1") {
         )
     }
 
-    /** One page of a discover list. [path] may already contain a query string. */
+    /**
+     * One page of a discover list. [path] may already contain a query string; `{region}` in it is
+     * replaced with [region]. No `language` parameter: on /discover/movies and /discover/tv Seerr
+     * reads it as an *original language* filter (language=it → only Italian productions), while
+     * titles and overviews already come translated in Seerr's own locale.
+     */
     suspend fun discover(path: String, tv: Boolean?, page: Int = 1): DiscoverPage {
-        val key = "$path#$page"
+        val full = if ("{region}" in path) path.replace("{region}", region()) else path
+        val key = "$full#$page"
         pageCache[key]?.let { return it }
-        val sep = if ('?' in path) '&' else '?'
-        val o = get("$path${sep}page=$page&language=${Fmt.contentLang}").o()
+        val sep = if ('?' in full) '&' else '?'
+        val o = get("$full${sep}page=$page").o()
         val res = DiscoverPage(
             o.arr("results").mapNotNull { it.o()?.let { m -> parseItem(m, tv) } }.distinctBy { "${it.tv}/${it.tmdbId}" },
             o.i("totalPages") ?: 1,
@@ -282,12 +318,56 @@ class SeerrApi(cfg: ServiceConfig) : KeyedApi(cfg, "/api/v1") {
         return res
     }
 
-    /** TMDB provider id → logo url (Italy). */
-    suspend fun providerLogos(): Map<Int, String> = logoCache ?: coroutineScope {
-        listOf("movies", "tv").map { t -> async { runCatching { get("/watchproviders/$t?watchRegion=${Fmt.region}").a() }.getOrDefault(emptyList()) } }
+    /** Streaming services available in [region], movies and series merged, in TMDB's display order. */
+    suspend fun streamingServices(): List<WatchProvider> = servicesCache ?: coroutineScope {
+        val r = region()
+        listOf("movies", "tv").map { t -> async { runCatching { get("/watchproviders/$t?watchRegion=$r").a() }.getOrDefault(emptyList()) } }
             .flatMap { it.await() }.mapNotNull { it.o() }
-            .mapNotNull { p -> val id = p.i("id"); val logo = tmdbImg(p.s("logoPath"), "w154"); if (id != null && logo != null) id to logo else null }
-            .toMap().also { if (it.isNotEmpty()) logoCache = it }
+            .mapNotNull { p -> val id = p.i("id") ?: return@mapNotNull null; WatchProvider(id, p.s("name").orEmpty(), tmdbImg(p.s("logoPath"), "w154")) }
+            .distinctBy { it.id }
+            .also { if (it.isNotEmpty()) servicesCache = it }
+    }
+
+    /** TMDB provider id → logo url. */
+    suspend fun providerLogos(): Map<Int, String> = streamingServices().mapNotNull { p -> p.logo?.let { p.id to it } }.toMap()
+
+    /** Seerr's Discover sliders, in their configured order; empty if they can't be read. */
+    suspend fun sliders(): List<SeerrSlider> = slidersCache ?: runCatching {
+        get("/settings/discover").a().mapNotNull { it.o() }.mapNotNull { o ->
+            SeerrSlider(o.i("id") ?: return@mapNotNull null, o.i("type") ?: return@mapNotNull null, o.b("enabled") ?: true,
+                o.s("title")?.takeIf { it.isNotBlank() }, o.s("data")?.takeIf { it.isNotBlank() })
+        }
+    }.getOrDefault(emptyList()).also { if (it.isNotEmpty()) slidersCache = it }
+
+    /** Latest titles that became available (Seerr's "Recently Added"). */
+    suspend fun recentlyAdded(page: Int = 1): DiscoverPage = pageCache["recent#$page"] ?: coroutineScope {
+        val o = get("/media?filter=allavailable&take=20&skip=${(page - 1) * 20}&sort=mediaAdded").o()
+        val items = o.arr("results").mapNotNull { it.o() }.map { m ->
+            async {
+                val tv = m.s("mediaType") == "tv"
+                val id = m.i("tmdbId") ?: return@async null
+                runCatching { parseItem(get("/${if (tv) "tv" else "movie"}/$id").o()!!, tv) }.getOrNull()
+            }
+        }.mapNotNull { it.await() }
+        DiscoverPage(items, o.obj("pageInfo").i("pages") ?: 1).also { pageCache["recent#$page"] = it }
+    }
+
+    /** Best YouTube trailer among TMDB videos: official trailer first, then any trailer, then a teaser. */
+    private fun pickTrailer(videos: List<JsonObject>): String? {
+        val yt = videos.filter { it.s("site") == "YouTube" }
+        val official = Regex("official|ufficiale|officiel|oficial|offiziell", RegexOption.IGNORE_CASE)
+        val v = yt.firstOrNull { it.s("type") == "Trailer" && official.containsMatchIn(it.s("name").orEmpty()) }
+            ?: yt.firstOrNull { it.s("type") == "Trailer" }
+            ?: yt.firstOrNull { it.s("type") == "Teaser" }
+        return v?.let { it.s("url") ?: it.s("key")?.let { k -> "https://www.youtube.com/watch?v=$k" } }
+    }
+
+    /** Trailer in the phone's language if TMDB has one, otherwise in English. */
+    suspend fun trailer(tv: Boolean, tmdbId: Int): String? {
+        val kind = if (tv) "tv" else "movie"
+        val local = runCatching { get("/$kind/$tmdbId?language=${Fmt.contentLang}").o().arr("relatedVideos").mapNotNull { it.o() } }.getOrNull()
+        return local?.let { pickTrailer(it) }
+            ?: runCatching { pickTrailer(get("/$kind/$tmdbId?language=en").o().arr("relatedVideos").mapNotNull { it.o() }) }.getOrNull()
     }
 
     private fun castMember(o: JsonObject, role: String?) =
@@ -300,10 +380,10 @@ class SeerrApi(cfg: ServiceConfig) : KeyedApi(cfg, "/api/v1") {
         val overview = m.s("overview")?.takeIf { it.isNotBlank() }
             ?: runCatching { get("/$kind/$id").o().s("overview") }.getOrNull().orEmpty()
         val item = parseItem(m, tv)!!.copy(overview = overview)
-        val videos = m.arr("relatedVideos").mapNotNull { it.o() }.filter { it.s("site") == "YouTube" }
-        val trailer = (videos.firstOrNull { it.s("type") == "Trailer" } ?: videos.firstOrNull { it.s("type") == "Teaser" })
-            ?.let { it.s("url") ?: it.s("key")?.let { k -> "https://www.youtube.com/watch?v=$k" } }
-        val itProv = m.arr("watchProviders").mapNotNull { it.o() }.firstOrNull { it.s("iso_3166_1") == Fmt.region }
+        val trailer = pickTrailer(m.arr("relatedVideos").mapNotNull { it.o() })
+            ?: runCatching { pickTrailer(get("/$kind/$id?language=en").o().arr("relatedVideos").mapNotNull { it.o() }) }.getOrNull()
+        val r = region()
+        val itProv = m.arr("watchProviders").mapNotNull { it.o() }.firstOrNull { it.s("iso_3166_1") == r }
         val info = m.obj("mediaInfo")
         // season status: from media seasons, or pending requests
         val seasonStatus = HashMap<Int, Int>()
@@ -340,7 +420,7 @@ class SeerrApi(cfg: ServiceConfig) : KeyedApi(cfg, "/api/v1") {
     suspend fun searchAll(term: String): List<DiscoverItem> = coroutineScope {
         val q = enc(term).replace("+", "%20")
         val pages = (1..2).map { p ->
-            async { runCatching { get("/search?query=$q&page=$p&language=${Fmt.contentLang}").o().arr("results") }.getOrElse { if (p == 1) throw it else emptyList() } }
+            async { runCatching { get("/search?query=$q&page=$p").o().arr("results") }.getOrElse { if (p == 1) throw it else emptyList() } }
         }.flatMap { it.await() }.mapNotNull { it.o() }
         pages.mapNotNull { parseItem(it, null) }.distinctBy { "${it.tv}/${it.tmdbId}" }
     }

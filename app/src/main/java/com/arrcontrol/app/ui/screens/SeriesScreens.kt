@@ -143,6 +143,7 @@ fun SeriesDetailScreen(vm: AppViewModel, nav: NavController, id: Int) {
                     StatTile("Seasons", "${s.seasons.size}", Modifier.weight(1f))
                 }
                 if (s.overview.isNotBlank()) Text(s.overview, style = T.body.copy(color = C.Text2, lineHeight = 21.sp), maxLines = 5, overflow = TextOverflow.Ellipsis)
+                TrailerButton(vm, true, s.tmdbId, s.title, s.year)
                 Row(horizontalArrangement = Arrangement.spacedBy(10.dp)) {
                     PrimaryButton("Search season", { act({ api.searchSeason(s.id, season) }, "Season $season search started", null) }, Modifier.weight(1f), icon = Icons.Rounded.Search)
                     SecondaryButton("Interactive", { nav.navigate(Routes.releasesSeason(s.id, season)) }, Modifier.weight(1f), icon = Icons.AutoMirrored.Rounded.List)

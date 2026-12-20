@@ -33,6 +33,7 @@ data class Series(
     val overview: String, val poster: String?, val fanart: String?, val seasons: List<SeasonInfo>,
     val have: Int, val count: Int, val total: Int, val sizeOnDisk: Long, val nextAiring: String?,
     val monitored: Boolean, val rating: Double?, val raw: JsonObject,
+    val tmdbId: Int = 0,
 )
 
 data class Episode(
@@ -68,6 +69,9 @@ data class DiscoverItem(
 
 data class DiscoverPage(val items: List<DiscoverItem>, val totalPages: Int)
 data class WatchProvider(val id: Int, val name: String, val logo: String?)
+
+/** A Discover slider as configured in Seerr (Settings › Discover). [type] follows Seerr's DiscoverSliderType. */
+data class SeerrSlider(val id: Int, val type: Int, val enabled: Boolean, val title: String?, val data: String?)
 data class CastMember(val id: Int, val name: String, val role: String?, val photo: String?)
 data class SeasonEntry(val number: Int, val name: String, val episodes: Int, val year: String?, val status: Int?)
 

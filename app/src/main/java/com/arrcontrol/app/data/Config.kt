@@ -50,11 +50,18 @@ data class AppSettings(
     val addViaSeerr: Boolean = true,
     /** Ongoing notification with live progress while qBittorrent is downloading. */
     val downloadNotification: Boolean = true,
+    /** TMDB provider ids shown in Discover, in order; null = the default set. */
+    val discoverPlatforms: List<Int>? = null,
+    /** Discover sections, in order, with visibility; null = follow Seerr's own Discover layout. */
+    val discoverRows: List<DiscoverRowPref>? = null,
 ) {
     fun of(t: ServiceType): ServiceConfig = services.firstOrNull { it.type == t } ?: ServiceConfig(t)
     fun with(c: ServiceConfig): AppSettings =
         copy(services = ServiceType.entries.map { if (it == c.type) c else of(it) })
 }
+
+@Serializable
+data class DiscoverRowPref(val id: String, val enabled: Boolean = true)
 
 class ConfigStore(context: Context) {
     private val prefs: SharedPreferences = try {

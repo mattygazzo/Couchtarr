@@ -51,23 +51,47 @@ import kotlinx.coroutines.withContext
 import java.time.LocalDate
 
 // ======================================================================= platforms & sources
-/** Streaming platform, filtered by TMDB watch-provider ids available in Italy. */
-data class Platform(val name: String, val providers: String, val logoId: Int, val color: Long)
+/** A streaming platform: one or more TMDB watch-provider ids, looked up in Seerr's region. */
+data class Platform(val id: Int, val name: String, val providers: String, val color: Long)
 
-val PLATFORMS = listOf(
-    Platform("Netflix", "8|1796", 8, 0xFFE50914),
-    Platform("Prime Video", "119|9", 119, 0xFF1A98FF),
-    Platform("Disney+", "337", 337, 0xFF1B3FD6),
-    Platform("Apple TV+", "350", 350, 0xFF8E8E93),
-    Platform("NOW", "39", 39, 0xFF00B39B),
-    Platform("Paramount+", "531", 531, 0xFF0064FF),
-)
-private val ALL_PROVIDERS = PLATFORMS.joinToString("|") { it.providers }
+/** Services TMDB lists more than once (plans with ads, old ids): queried together, offered once. */
+private val PROVIDER_GROUPS = mapOf(8 to "8|1796", 119 to "119|9|2100")
+private val GROUPED_IDS = setOf(1796, 9, 2100)
+private val PROVIDER_COLORS = mapOf(8 to 0xFFE50914, 119 to 0xFF1A98FF, 337 to 0xFF1B3FD6, 350 to 0xFF8E8E93, 39 to 0xFF00B39B, 531 to 0xFF0064FF)
+private val KNOWN_NAMES = mapOf(8 to "Netflix", 119 to "Prime Video", 337 to "Disney+", 350 to "Apple TV", 39 to "NOW", 531 to "Paramount+")
+val DEFAULT_PLATFORMS = listOf(8, 119, 337, 350, 39, 531)
 
+fun platformOf(id: Int, name: String? = null) =
+    Platform(id, KNOWN_NAMES[id] ?: name ?: "#$id", PROVIDER_GROUPS[id] ?: "$id", PROVIDER_COLORS[id] ?: 0xFF5B4B8A)
+
+/** Services that can be picked: everything in the region but the duplicate entries. */
+fun pickableServices(all: List<WatchProvider>) = all.filter { it.id !in GROUPED_IDS }
+
+/**
+ * Platforms shown in Discover: the user's choice, or the default set. Ids the region doesn't have are
+ * dropped once the region's list is known; with the default set and none of it available (another
+ * country), the region's first six services.
+ */
+fun selectedPlatforms(settings: AppSettings, services: List<WatchProvider>?): List<Platform> {
+    val byId = services?.associateBy { it.id }
+    val ids = settings.discoverPlatforms ?: DEFAULT_PLATFORMS
+    val list = ids.filter { byId == null || it in byId }.map { platformOf(it, byId?.get(it)?.name) }
+    if (list.isEmpty() && settings.discoverPlatforms == null && services != null)
+        return pickableServices(services).take(6).map { platformOf(it.id, it.name) }
+    return list
+}
+
+/** A list to show: [path] is a Seerr endpoint (`{region}` is filled in by [SeerrApi.discover]) or [RECENT]. */
 private data class Source(val title: String, val path: String, val tv: Boolean?)
+private const val RECENT = "@recent"
+
+private suspend fun SeerrApi.page(src: Source, page: Int): DiscoverPage =
+    if (src.path == RECENT) recentlyAdded(page) else discover(src.path, src.tv, page)
+
+private fun q(v: String) = enc(v).replace("+", "%20")
 
 private fun providerPath(tv: Boolean, providers: String, recent: Boolean): String {
-    val base = "/discover/${if (tv) "tv" else "movies"}?watchRegion=${Fmt.region}&watchProviders=${providers.replace("|", "%7C")}"
+    val base = "/discover/${if (tv) "tv" else "movies"}?watchRegion={region}&watchProviders=${providers.replace("|", "%7C")}"
     if (!recent) return base
     val today = LocalDate.now()
     val from = today.minusDays(if (tv) 90 else 150)
@@ -75,26 +99,53 @@ private fun providerPath(tv: Boolean, providers: String, recent: Boolean): Strin
     else "$base&primaryReleaseDateGte=$from&primaryReleaseDateLte=$today&sortBy=popularity.desc"
 }
 
+/** Endpoint of one of Seerr's custom sliders (same mapping as Seerr's web Discover page). */
+private fun customSource(s: SeerrSlider): Source? {
+    val d = s.data ?: return null
+    val title = s.title ?: "Custom"
+    return when (s.type) {
+        13 -> Source(title, "/discover/movies?keywords=${q(d)}", false)
+        14 -> Source(title, "/discover/movies?genre=${q(d)}", false)
+        15 -> Source(title, "/discover/tv?keywords=${q(d)}", true)
+        16 -> Source(title, "/discover/tv?genre=${q(d)}", true)
+        17 -> Source(title, "/search?query=${q(d)}", null)
+        18 -> Source(title, "/discover/movies/studio/${q(d)}", false)
+        19 -> Source(title, "/discover/tv/network/${q(d)}", true)
+        20, 21 -> {
+            val region = d.substringBefore(',').ifBlank { "{region}" }
+            val prov = d.substringAfter(',', "").replace("|", "%7C")
+            if (prov.isBlank()) null
+            else Source(title, "/discover/${if (s.type == 21) "tv" else "movies"}?watchRegion=$region&watchProviders=$prov", s.type == 21)
+        }
+        else -> null
+    }
+}
+
 /**
- * Route key → Seerr endpoint. Keys: trending, movies, tv, movies_up, tv_up,
- * p:<platform>:<tv|movie>[:new], new:<tv|movie>, rec:<tv|movie>:<tmdbId>.
+ * Route key → list. Keys: trending, movies, tv, movies_up, tv_up, recent, s:<Seerr slider id>,
+ * p:<provider id>:<tv|movie>[:new], new:<tv|movie>, rec:<tv|movie>:<tmdbId>.
+ * Null while what the key needs (Seerr's sliders) isn't known.
  */
-private fun sourceFor(key: String): Source {
+private fun sourceFor(key: String, platforms: List<Platform>, sliders: List<SeerrSlider>?): Source? {
     val parts = key.split(":")
     return when (parts[0]) {
         "movies" -> Source("Popular movies", "/discover/movies", false)
         "tv" -> Source("Popular series", "/discover/tv", true)
         "movies_up" -> Source("Coming soon to theaters", "/discover/movies/upcoming", false)
         "tv_up" -> Source("Upcoming series", "/discover/tv/upcoming", true)
+        "recent" -> Source("Recently added", RECENT, null)
+        "s" -> sliders?.firstOrNull { it.id == parts.getOrNull(1)?.toIntOrNull() }?.let(::customSource)
         "p" -> {
-            val p = PLATFORMS[parts[1].toInt()]
-            val tv = parts[2] == "tv"
+            val id = parts.getOrNull(1)?.toIntOrNull() ?: return null
+            val p = platforms.firstOrNull { it.id == id } ?: platformOf(id)
+            val tv = parts.getOrNull(2) == "tv"
             val recent = parts.getOrNull(3) == "new"
             Source(if (recent) "New on ${p.name}" else p.name, providerPath(tv, p.providers, recent), tv)
         }
         "new" -> {
             val tv = parts[1] == "tv"
-            Source(if (tv) "Series just added to streaming" else "Movies just added to streaming", providerPath(tv, ALL_PROVIDERS, true), tv)
+            Source(if (tv) "Series just added to streaming" else "Movies just added to streaming",
+                providerPath(tv, platforms.joinToString("|") { it.providers }, true), tv)
         }
         "rec" -> {
             val tv = parts[1] == "tv"
@@ -102,6 +153,49 @@ private fun sourceFor(key: String): Source {
         }
         else -> Source("Trending", "/discover/trending", null)
     }
+}
+
+// ======================================================================= sections (rows)
+/** A Discover section. For Seerr's lists [id] is also the route key. */
+data class RowDef(val id: String, val label: String, val enabledByDefault: Boolean)
+
+const val ROW_FEATURED = "featured"
+const val ROW_PLATFORMS = "platforms"
+const val ROW_STREAMING = "streaming"
+
+/** Seerr's default layout, used when its settings can't be read. */
+private val FALLBACK_SLIDERS = listOf(1, 4, 5, 7, 9, 11).mapIndexed { i, t -> SeerrSlider(-(i + 1), t, true, null, null) }
+
+private fun builtinRow(type: Int): Pair<String, String>? = when (type) {
+    1 -> "recent" to "Recently added"
+    4 -> "trending" to "Trending"
+    5 -> "movies" to "Popular movies"
+    7 -> "movies_up" to "Coming soon to theaters"
+    9 -> "tv" to "Popular series"
+    11 -> "tv_up" to "Upcoming series"
+    else -> null  // requests, watchlist and the genre/studio/network grids aren't shown in the app
+}
+
+/**
+ * All sections in their default order: the featured carousel and the platform logos on top, then
+ * Seerr's sliders as configured in Seerr › Settings › Discover, then what's new on streaming.
+ */
+fun rowDefs(sliders: List<SeerrSlider>): List<RowDef> {
+    val seerr = sliders.ifEmpty { FALLBACK_SLIDERS }.mapNotNull { s ->
+        builtinRow(s.type)?.let { (id, label) -> RowDef(id, label, s.enabled) }
+            ?: customSource(s)?.let { RowDef("s:${s.id}", it.title, s.enabled) }
+    }.distinctBy { it.id }
+    return listOf(RowDef(ROW_FEATURED, "Featured", true), RowDef(ROW_PLATFORMS, "Streaming platforms", true)) +
+        seerr + RowDef(ROW_STREAMING, "Just added to streaming", true)
+}
+
+/** Sections in the user's order with their visibility; sections they haven't seen yet go last. */
+fun arrangeRows(defs: List<RowDef>, prefs: List<DiscoverRowPref>?): List<Pair<RowDef, Boolean>> {
+    if (prefs == null) return defs.map { it to it.enabledByDefault }
+    val byId = defs.associateBy { it.id }
+    val seen = prefs.map { it.id }.toSet()
+    return prefs.mapNotNull { p -> byId[p.id]?.let { it to p.enabled } } +
+        defs.filter { it.id !in seen }.map { it to it.enabledByDefault }
 }
 
 fun seerrStatusStyle(status: Int?): Triple<String, Color, Color>? = when (status) {
@@ -126,44 +220,60 @@ private fun itemKey(i: DiscoverItem) = "${if (i.tv) "tv" else "mv"}/${i.tmdbId}"
 
 private fun NavController.openItem(i: DiscoverItem) = navigate(Routes.discoverItem(i.tv, i.tmdbId))
 
-// ======================================================================= Scopri (home)
+// ======================================================================= Discover (home)
 @Composable
 fun DiscoverScreen(vm: AppViewModel, nav: NavController) {
     val api = vm.services.seerr ?: return NotConfiguredScreen("Discover", ServiceType.SEERR, nav)
     var platTv by rememberSaveable { mutableStateOf(true) }
-    val logos = rememberLoader(api) { api.providerLogos() }
+    val services = rememberLoader(api.cacheKey) { api.streamingServices() }
+    val sliders = rememberLoader(api.cacheKey) { api.sliders() }
+    val platforms = selectedPlatforms(vm.settings, services.data)
+    val logos = services.data.orEmpty().mapNotNull { p -> p.logo?.let { p.id to it } }.toMap()
+    val rows = sliders.data?.let { sl -> arrangeRows(rowDefs(sl), vm.settings.discoverRows).filter { it.second }.map { it.first } }
 
     LazyColumn(Modifier.fillMaxSize(), contentPadding = PaddingValues(bottom = 28.dp), verticalArrangement = Arrangement.spacedBy(24.dp)) {
         item {
             Column(Modifier.statusBarsPadding().padding(horizontal = 16.dp).padding(top = 12.dp)) {
                 ScreenTitle("Discover", "Seerr · new releases, trends and platforms", C.Purple) {
+                    IconBtn(Icons.Rounded.Edit, "Customize Discover", { nav.navigate(Routes.DISCOVER_SETTINGS) })
+                    Spacer(Modifier.width(8.dp))
                     IconBtn(Icons.Rounded.Search, "Search", { nav.navigate(Routes.discoverSearch("")) })
                 }
             }
         }
-        item { FeaturedRow(api, nav) }
-        item { PlatformStrip(logos.data.orEmpty()) { i -> nav.navigate(Routes.discoverList("p:$i:${if (platTv) "tv" else "movie"}")) } }
-        item { DiscoverRow(api, nav, "trending") }
-        item { DiscoverRow(api, nav, "movies") }
-        item { DiscoverRow(api, nav, "tv") }
-        item { DiscoverRow(api, nav, "movies_up") }
-        item { DiscoverRow(api, nav, "tv_up") }
-        item {
-            Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
-                Text("On streaming", style = T.h2.copy(fontSize = 20.sp, fontWeight = FontWeight.Bold))
-                Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
-                    Chip("TV series", platTv) { platTv = true }
-                    Chip("Movies", !platTv) { platTv = false }
+        if (rows == null) {
+            item { FeaturedRow(api, nav) }
+            items(3) { RowSkeleton() }
+        } else rows.forEach { r ->
+            when (r.id) {
+                ROW_FEATURED -> item(key = r.id) { FeaturedRow(api, nav) }
+                ROW_PLATFORMS -> if (platforms.isNotEmpty()) item(key = r.id) {
+                    PlatformStrip(platforms, logos) { p -> nav.navigate(Routes.discoverList("p:${p.id}:${if (platTv) "tv" else "movie"}")) }
                 }
+                ROW_STREAMING -> if (platforms.isNotEmpty()) {
+                    item(key = "${r.id}-head") {
+                        Column(Modifier.padding(horizontal = 16.dp), verticalArrangement = Arrangement.spacedBy(10.dp)) {
+                            Text("On streaming", style = T.h2.copy(fontSize = 20.sp, fontWeight = FontWeight.Bold))
+                            Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+                                Chip("TV series", platTv) { platTv = true }
+                                Chip("Movies", !platTv) { platTv = false }
+                            }
+                        }
+                    }
+                    item(key = "${r.id}-$platTv") {
+                        val key = "new:${if (platTv) "tv" else "movie"}"
+                        sourceFor(key, platforms, sliders.data)?.let { DiscoverRow(api, nav, key, it) }
+                    }
+                }
+                else -> item(key = r.id) { sourceFor(r.id, platforms, sliders.data)?.let { DiscoverRow(api, nav, r.id, it) } }
             }
         }
-        item(key = "new-$platTv") { DiscoverRow(api, nav, "new:${if (platTv) "tv" else "movie"}") }
     }
 }
 
 @Composable
 private fun FeaturedRow(api: SeerrApi, nav: NavController) {
-    val data = rememberLoader(api, "featured") { api.discover("/discover/trending", null) }
+    val data = rememberLoader(api.cacheKey, "featured") { api.discover("/discover/trending", null) }
     val list = data.data?.items.orEmpty().filter { it.backdrop != null }.take(10)
     if (data.data == null) {
         Box(Modifier.padding(horizontal = 16.dp).fillMaxWidth().height(180.dp).clip(RoundedCornerShape(20.dp)).shimmer())
@@ -191,7 +301,7 @@ private fun FeaturedRow(api: SeerrApi, nav: NavController) {
 }
 
 @Composable
-private fun PlatformLogo(p: Platform, logo: String?, size: Int) {
+fun PlatformLogo(p: Platform, logo: String?, size: Int) {
     val shape = RoundedCornerShape((size / 4).dp)
     Box(
         Modifier.size(size.dp).clip(shape).background(Color(p.color)).border(1.dp, C.Border, shape),
@@ -203,14 +313,14 @@ private fun PlatformLogo(p: Platform, logo: String?, size: Int) {
 }
 
 @Composable
-private fun PlatformStrip(logos: Map<Int, String>, onClick: (Int) -> Unit) {
+private fun PlatformStrip(platforms: List<Platform>, logos: Map<Int, String>, onClick: (Platform) -> Unit) {
     LazyRow(contentPadding = PaddingValues(horizontal = 16.dp), horizontalArrangement = Arrangement.spacedBy(14.dp)) {
-        itemsIndexed(PLATFORMS) { i, p ->
+        items(platforms, key = { it.id }) { p ->
             Column(
-                Modifier.width(72.dp).clip(RoundedCornerShape(12.dp)).clickable { onClick(i) },
+                Modifier.width(72.dp).clip(RoundedCornerShape(12.dp)).clickable { onClick(p) },
                 horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.spacedBy(6.dp),
             ) {
-                PlatformLogo(p, logos[p.logoId], 64)
+                PlatformLogo(p, logos[p.id], 64)
                 Text(p.name, style = T.tiny.copy(color = C.Text2, fontWeight = FontWeight.SemiBold), maxLines = 1, overflow = TextOverflow.Ellipsis)
             }
         }
@@ -230,9 +340,8 @@ private fun RowSkeleton() {
 }
 
 @Composable
-private fun DiscoverRow(api: SeerrApi, nav: NavController, key: String, platform: Platform? = null, logo: String? = null, titleOverride: String? = null) {
-    val src = remember(key) { sourceFor(key) }
-    val data = rememberLoader(api, key) { api.discover(src.path, src.tv) }
+private fun DiscoverRow(api: SeerrApi, nav: NavController, key: String, src: Source, platform: Platform? = null, logo: String? = null, titleOverride: String? = null) {
+    val data = rememberLoader(api.cacheKey, key, src.path) { api.page(src, 1) }
     if (data.data?.items?.isEmpty() == true) return
     Column(verticalArrangement = Arrangement.spacedBy(10.dp)) {
         Row(
@@ -286,9 +395,14 @@ fun DiscoverListScreen(vm: AppViewModel, nav: NavController, initialKey: String)
     val api = vm.services.seerr ?: return NotConfiguredScreen("Discover", ServiceType.SEERR, nav)
     var key by rememberSaveable { mutableStateOf(initialKey) }
     val parts = key.split(":")
-    val platform = if (parts[0] == "p") PLATFORMS.getOrNull(parts[1].toIntOrNull() ?: -1) else null
-    val src = remember(key) { sourceFor(key) }
-    val logos = rememberLoader(api) { api.providerLogos() }
+    val services = rememberLoader(api.cacheKey) { api.streamingServices() }
+    val sliders = rememberLoader(api.cacheKey) { api.sliders() }
+    val platforms = selectedPlatforms(vm.settings, services.data)
+    val platform = if (parts[0] == "p") parts.getOrNull(1)?.toIntOrNull()?.let { id ->
+        platformOf(id, services.data?.firstOrNull { it.id == id }?.name)
+    } else null
+    val src = sourceFor(key, platforms, sliders.data)
+    val logos = services.data.orEmpty().mapNotNull { p -> p.logo?.let { p.id to it } }.toMap()
 
     val items = remember(key) { mutableStateListOf<DiscoverItem>() }
     var page by remember(key) { mutableIntStateOf(0) }
@@ -299,10 +413,11 @@ fun DiscoverListScreen(vm: AppViewModel, nav: NavController, initialKey: String)
     val grid = remember(key) { LazyGridState() }
 
     fun loadMore() {
+        val source = src ?: return
         if (loading || page >= total) return
         loading = true
         scope.launch {
-            runCatching { api.discover(src.path, src.tv, page + 1) }
+            runCatching { api.page(source, page + 1) }
                 .onSuccess { p ->
                     val seen = items.map { itemKey(it) }.toHashSet()
                     items.addAll(p.items.filter { itemKey(it) !in seen })
@@ -314,7 +429,7 @@ fun DiscoverListScreen(vm: AppViewModel, nav: NavController, initialKey: String)
             loading = false
         }
     }
-    LaunchedEffect(key) { loadMore() }
+    LaunchedEffect(key, src?.path) { if (page == 0) loadMore() }
     val nearEnd by remember(grid) {
         derivedStateOf { val l = grid.layoutInfo; l.totalItemsCount > 0 && (l.visibleItemsInfo.lastOrNull()?.index ?: 0) >= l.totalItemsCount - 10 }
     }
@@ -326,8 +441,8 @@ fun DiscoverListScreen(vm: AppViewModel, nav: NavController, initialKey: String)
     ) {
         item(span = { GridItemSpan(maxLineSpan) }) {
             Column(Modifier.statusBarsPadding(), verticalArrangement = Arrangement.spacedBy(14.dp)) {
-                BackHeader(src.title, if (platform != null || parts[0] == "new") "Available in your country" else "Discover · Seerr", { nav.popBackStack() }, C.Purple) {
-                    if (platform != null) PlatformLogo(platform, logos.data?.get(platform.logoId), 40)
+                BackHeader(src?.title ?: "Discover", if (platform != null || parts[0] == "new") "Available in your country" else "Discover · Seerr", { nav.popBackStack() }, C.Purple) {
+                    if (platform != null) PlatformLogo(platform, logos[platform.id], 40)
                 }
                 if (platform != null) {
                     val recent = parts.getOrNull(3) == "new"
@@ -343,7 +458,7 @@ fun DiscoverListScreen(vm: AppViewModel, nav: NavController, initialKey: String)
             }
         }
         items(items, key = { itemKey(it) }) { it ->
-            PosterCard(it, Modifier.fillMaxWidth(), showType = src.tv == null) { nav.openItem(it) }
+            PosterCard(it, Modifier.fillMaxWidth(), showType = src?.tv == null) { nav.openItem(it) }
         }
         if (loading && items.isEmpty()) items(9) { Box(Modifier.fillMaxWidth().aspectRatio(2f / 3f).clip(RoundedCornerShape(12.dp)).shimmer()) }
         else if (loading) item(span = { GridItemSpan(maxLineSpan) }) { LoadingBox() }
@@ -438,7 +553,7 @@ fun DiscoverDetailScreen(vm: AppViewModel, nav: NavController, tv: Boolean, tmdb
                             canOpen -> PrimaryButton("Open in library", openLib, Modifier.weight(1f), icon = AppIcons.FolderOpen, color = accent, fg = onAccent)
                             else -> PrimaryButton(seerrStatusStyle(it.status)?.first ?: "Requested", {}, Modifier.weight(1f), enabled = false)
                         }
-                        x.trailer?.let { t -> SecondaryButton("Trailer", { runCatching { uri.openUri(t) } }, Modifier.weight(1f), icon = Icons.Rounded.PlayArrow) }
+                        SecondaryButton("Trailer", { runCatching { uri.openUri(x.trailer ?: youTubeSearchUrl(it.title, it.year)) } }, Modifier.weight(1f), icon = Icons.Rounded.PlayArrow)
                     }
                     if (available) x.mediaUrl?.let { u -> SecondaryButton("Watch now", { runCatching { uri.openUri(u) } }, Modifier.fillMaxWidth(), icon = AppIcons.PlayCircle) }
                     if (canRequest && canOpen) SecondaryButton("Open in library", openLib, Modifier.fillMaxWidth(), icon = AppIcons.FolderOpen)
@@ -488,7 +603,10 @@ fun DiscoverDetailScreen(vm: AppViewModel, nav: NavController, tv: Boolean, tmdb
                     }
                 }
             }
-            item { DiscoverRow(api, nav, "rec:${if (tv) "tv" else "movie"}:$tmdbId") }
+            item {
+                val key = "rec:${if (tv) "tv" else "movie"}:$tmdbId"
+                sourceFor(key, emptyList(), null)?.let { DiscoverRow(api, nav, key, it) }
+            }
         }
     }
 

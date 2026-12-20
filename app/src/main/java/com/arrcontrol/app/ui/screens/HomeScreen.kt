@@ -140,7 +140,7 @@ fun HomeScreen(vm: AppViewModel, nav: NavController) {
         val q = qb.data
         if (q != null) {
             item {
-                Panel(Modifier.fillMaxWidth(), onClick = { nav.navigate(Routes.DOWNLOADS) }, radius = 24.dp, padding = PaddingValues(18.dp), gap = 14.dp) {
+                Panel(Modifier.fillMaxWidth(), onClick = { nav.openTab(Routes.DOWNLOADS) }, radius = 24.dp, padding = PaddingValues(18.dp), gap = 14.dp) {
                     val active = q.torrents.filter { it.downloading && !it.paused }
                     Row(Modifier.fillMaxWidth()) {
                         Text("QBITTORRENT · LIVE", style = T.label, modifier = Modifier.weight(1f))
@@ -180,7 +180,7 @@ fun HomeScreen(vm: AppViewModel, nav: NavController) {
                 val d = lib.data?.disk
                 val tiles: List<@Composable (Modifier) -> Unit> =
                     st.filter { it.configured }.map { s ->
-                        @Composable { m: Modifier -> ServiceTile(s, detail(s.type, c, q), m) { nav.navigate(routeFor(s.type)) } }
+                        @Composable { m: Modifier -> ServiceTile(s, detail(s.type, c, q), m) { routeFor(s.type).let { r -> if (r == Routes.INDEXERS) nav.navigate(r) else nav.openTab(r) } } }
                     } + listOfNotNull(d?.let { info -> @Composable { m: Modifier -> DiskTile(info, m) } })
                 tiles.chunked(2).forEach { row ->
                     Row(Modifier.height(IntrinsicSize.Min), horizontalArrangement = Arrangement.spacedBy(10.dp)) {

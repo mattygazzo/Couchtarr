@@ -10,7 +10,7 @@ A native Android app to manage **Radarr**, **Sonarr**, **Prowlarr**, **qBittorre
 
 ![Android](https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white)
 ![Kotlin](https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?logo=kotlin&logoColor=white)
-![Version](https://img.shields.io/badge/version-2.0.1-4E9BFF)
+![Version](https://img.shields.io/badge/version-2.0.2-4E9BFF)
 ![License](https://img.shields.io/badge/license-MIT-lightgrey)
 [![CodeQL](https://github.com/mattygazzo/Couchtarr/actions/workflows/codeql.yml/badge.svg)](https://github.com/mattygazzo/Couchtarr/actions/workflows/codeql.yml)
 [![Claude Code](https://img.shields.io/badge/built%20with-Claude%20Code-D97757?logo=claude&logoColor=white)](https://claude.com/claude-code)

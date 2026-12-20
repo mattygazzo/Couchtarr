@@ -24,6 +24,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import androidx.navigation.NavController
 import androidx.navigation.NavHostController
 import androidx.navigation.NavType
 import androidx.navigation.compose.NavHost
@@ -72,6 +73,25 @@ object Routes {
     fun add(kind: String, term: String) = "add/$kind?term=${android.net.Uri.encode(term)}"
 }
 
+/**
+ * Opens a bottom-bar section the same way the bar does, from anywhere (Home tiles, shortcuts).
+ * A plain navigate() would stack the section on top of Home: tapping Home then restored that
+ * saved stack and showed the section again, so Home seemed to do nothing.
+ */
+fun NavController.openTab(route: String) {
+    if (route == Routes.HOME) {
+        popBackStack(Routes.HOME, inclusive = false, saveState = true)
+        return
+    }
+    navigate(route) {
+        popUpTo(Routes.HOME) { saveState = true }
+        launchSingleTop = true
+        restoreState = true
+    }
+}
+
+private val TAB_ROUTES = setOf(Routes.HOME, Routes.DISCOVER, Routes.MOVIES, Routes.SERIES, Routes.DOWNLOADS)
+
 private data class Tab(val route: String, val label: String, val icon: ImageVector, val matches: Set<String>)
 
 private val tabs = listOf(
@@ -90,7 +110,7 @@ fun ArrApp(vm: AppViewModel) {
     val toast: (String) -> Unit = { msg -> scope.launch { snack.currentSnackbarData?.dismiss(); snack.showSnackbar(msg) } }
 
     LaunchedEffect(vm.pendingRoute) {
-        vm.pendingRoute?.let { r -> vm.pendingRoute = null; runCatching { nav.navigate(r) { launchSingleTop = true } } }
+        vm.pendingRoute?.let { r -> vm.pendingRoute = null; runCatching { if (r in TAB_ROUTES) nav.openTab(r) else nav.navigate(r) { launchSingleTop = true } } }
     }
 
     CompositionLocalProvider(LocalToast provides toast) {
@@ -189,11 +209,7 @@ private fun BottomBar(nav: NavHostController) {
                 Column(
                     Modifier.weight(1f).fillMaxHeight().clip(RoundedCornerShape(16.dp)).clickable {
                         if (sel) nav.popBackStack(t.route, inclusive = false)
-                        else nav.navigate(t.route) {
-                            popUpTo(Routes.HOME) { saveState = true }
-                            launchSingleTop = true
-                            restoreState = true
-                        }
+                        else nav.openTab(t.route)
                     },
                     horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center,
                 ) {

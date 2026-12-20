@@ -2,9 +2,16 @@
 <vector xmlns:android="http://schemas.android.com/apk/res/android"
     android:width="108dp" android:height="108dp"
     android:viewportWidth="108" android:viewportHeight="108">
-    <!-- three stacked bars (servers) with a download arrow -->
-    <path android:fillColor="#FFFFC230" android:pathData="M30,34h48a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4H30a4,4 0 0 1 -4,-4v-4a4,4 0 0 1 4,-4z"/>
-    <path android:fillColor="#FF35C5F4" android:pathData="M30,50h30a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4H30a4,4 0 0 1 -4,-4v-4a4,4 0 0 1 4,-4z"/>
-    <path android:fillColor="#FFC59BFF" android:pathData="M30,66h20a4,4 0 0 1 4,4v4a4,4 0 0 1 -4,4H30a4,4 0 0 1 -4,-4v-4a4,4 0 0 1 4,-4z"/>
-    <path android:fillColor="#FF8AB4FF" android:pathData="M69,52h6v14h6l-9,10 -9,-10h6z"/>
+    <!-- Couchtarr: sofa whose back is three cushions in the Radarr, Sonarr and Seerr colours. -->
+    <!-- drawn on 108 and scaled to 72% so it stays inside the 66dp safe zone of every mask -->
+    <group android:pivotX="54" android:pivotY="54" android:scaleX="0.72" android:scaleY="0.72">
+        <path android:fillColor="#FF8AB4FF" android:pathData="M28.5,50h0.0a6.5,6.5 0 0 1 6.5,6.5v13.0a6.5,6.5 0 0 1 -6.5,6.5h-0.0a6.5,6.5 0 0 1 -6.5,-6.5v-13.0a6.5,6.5 0 0 1 6.5,-6.5z"/>
+        <path android:fillColor="#FF8AB4FF" android:pathData="M79.5,50h0.0a6.5,6.5 0 0 1 6.5,6.5v13.0a6.5,6.5 0 0 1 -6.5,6.5h-0.0a6.5,6.5 0 0 1 -6.5,-6.5v-13.0a6.5,6.5 0 0 1 6.5,-6.5z"/>
+        <path android:fillColor="#FFFFC230" android:pathData="M36,33h4a5,5 0 0 1 5,5v21a5,5 0 0 1 -5,5h-4a5,5 0 0 1 -5,-5v-21a5,5 0 0 1 5,-5z"/>
+        <path android:fillColor="#FF35C5F4" android:pathData="M52,33h4a5,5 0 0 1 5,5v21a5,5 0 0 1 -5,5h-4a5,5 0 0 1 -5,-5v-21a5,5 0 0 1 5,-5z"/>
+        <path android:fillColor="#FFC59BFF" android:pathData="M68,33h4a5,5 0 0 1 5,5v21a5,5 0 0 1 -5,5h-4a5,5 0 0 1 -5,-5v-21a5,5 0 0 1 5,-5z"/>
+        <path android:fillColor="#FF8AB4FF" android:pathData="M36,61h36a5,5 0 0 1 5,5v5a5,5 0 0 1 -5,5h-36a5,5 0 0 1 -5,-5v-5a5,5 0 0 1 5,-5z"/>
+        <path android:fillColor="#FF8AB4FF" android:pathData="M32,75h1a2,2 0 0 1 2,2v3a2,2 0 0 1 -2,2h-1a2,2 0 0 1 -2,-2v-3a2,2 0 0 1 2,-2z"/>
+        <path android:fillColor="#FF8AB4FF" android:pathData="M75,75h1a2,2 0 0 1 2,2v3a2,2 0 0 1 -2,2h-1a2,2 0 0 1 -2,-2v-3a2,2 0 0 1 2,-2z"/>
+    </group>
 </vector>
